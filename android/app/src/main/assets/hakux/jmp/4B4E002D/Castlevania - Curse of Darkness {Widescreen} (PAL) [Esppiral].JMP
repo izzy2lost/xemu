@@ -1,0 +1,11 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Castlevania - Curse of Darkness
+region=PAL
+version=4B4E002D (KN-045) [00000003]
+author=Esppiral
+notes=Widescreen
+#Widescreen A
+0x2db8:28CA1000
+#Widescreen B
+0x5bf9ee:000000000000000000000000803FFFFFFFFF00002544000080C100000000

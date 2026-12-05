@@ -1,0 +1,21 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Red Dead Revolver
+region=NTSC
+version=5454001A (TT-026) {4C66B899}
+author=Silverrock
+notes=128MB RAM upgrade mandatory.<br>Widescreen must be disabled in the main xbox dashboard.<br>Added fixes for 16:9 and UI stuffs<br>There is a bar in the middle of the screen that has yet to be fixed. ~Jay
+#Header Edit - Limit RAM 64MB (OFF)
+0x124:01
+#Header Edit - Allowed Media & Region Flags
+0x220:FF01004007
+#Video Modes
+0x336534:0005D002020A0B88040149008002E001020A0B8804014800D002E001020A0B8804014900D002E001020A0B88040148028002E001020A0B88040149028002E001020A0B
+#Video Modes
+0x336754:020A0B88040249008002E001020A0B8804024800D002E001020A0B8804024900D002E001020A0B88040248028002E001020A0B88040249028002E001020A0B
+#640x480 -> 1280x720
+0x4093f0:0005D00201000000398EE33F
+#Overhaul
+0x4093A4:00050000D002
+#Overhaul
+0x3C9628:0080BB43

@@ -1,0 +1,13 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Disney's The Haunted Mansion
+region=NTSC
+version=544D000D (TM-013) [00000001]
+author=Author Unknown
+notes=480i Fix
+#Header Edit - Allowed Media & Region Flags
+0x21c:FF
+#Progressive Mode A
+0x77b76:EB
+#Progressive Mode B
+0x25bc4c:9090518B4E2C528B56046A00

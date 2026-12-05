@@ -1,0 +1,10 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Alien Versus Predator - Extinction
+region=All Regions
+version=56550022 (VU-034)
+author=Jao12345
+notes=60 FPS
+#60 FPS
+08D85C2400DFE0F6C4057BB86A00E8617C040083C41C
+08D85C2400DFE0F6C40590906A00E8617C040083C41C

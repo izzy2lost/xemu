@@ -1,0 +1,10 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Crimson Skies - High Road to Revenge
+region=All Regions
+version=4D530021 (MS-033)
+author=Jao12345
+notes=60 FPS
+#60 FPS
+6963650000000AD7233D8988083D20206D6F64652025643A
+6963650000000AD7233D8888883C20206D6F64652025643A

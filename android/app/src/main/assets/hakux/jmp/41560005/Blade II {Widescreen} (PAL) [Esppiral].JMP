@@ -1,0 +1,9 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Blade II
+region=NTSC
+version=41560005 (AV-005)
+author=Eppiral
+notes=
+#Widescreen
+0x89181:48A414008B0D38763A00568B15B0753A005768398EE3

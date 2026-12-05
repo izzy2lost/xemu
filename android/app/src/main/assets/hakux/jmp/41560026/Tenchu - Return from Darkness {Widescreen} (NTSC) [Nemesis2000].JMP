@@ -1,0 +1,17 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Tenchu - Return from Darkness
+region=NTSC
+version=41560026 (AV-038) {8E86DCA5}
+author=Nemesis2000
+notes=Widescreen
+#Widescreen
+0x4D70B:247D4D
+#FMV's Fix
+0x4D92F:9067
+#FMV's Fix
+0x4D95C:58DB05
+#FMV's Fix
+0x4DB58:00000C44
+#Cutscenes Letterbox Fix
+0x2A20B8:B4

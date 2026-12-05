@@ -1,0 +1,10 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Manhunt
+region=NTSC
+version=54540019 (TT-025) {5E8920C3}
+author=Nemesis2000
+notes=Widescreen
+#Widescreen
+7514C705C0FE3F003333333F
+7500C705C0FE3F00EEEE6E3F

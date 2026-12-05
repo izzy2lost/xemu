@@ -1,0 +1,9 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Curious George
+region=NTSC
+version=4E4D0019 (NM-025) [00000001]
+author=Esppiral
+notes=
+#Widescreen
+0x267ee6:40

@@ -1,0 +1,13 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Van Helsing
+region=All Regions
+version=56550029 (VU-041) {DEB923FD} {9939C9BF}
+author=Esppiral
+notes=16:9 with optional 21:9 Widescreen.<br>Great for emulator, unsure how it performs on real hardware.
+#16:9 Widescreen
+AAAAAA3F000020440000F043010101018988083D05050101
+398EE33F000020440000F043010101018988083D05050101
+#[OPTIONAL] 21:9 Widescreen [Untested on real hardware - Uncheck 16:9 if using this] [-]
+AAAAAA3F000020440000F043010101018988083D05050101
+EC511840000020440000F043010101018988083D05050101

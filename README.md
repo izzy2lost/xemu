@@ -27,7 +27,7 @@ Choose the core in Settings. You can also set a different core for each game.
 - Widescreen and aspect ratio options
 - Vulkan and OpenGL ES renderers
 - Custom GPU drivers such as Turnip, on supported Adreno devices
-- Cheats and mods (hakuX core), plus 960+ built-in Xbox scene trainers (from xbased)
+- Cheats and mods (hakuX core), plus 960+ built-in Xbox scene trainers and the Xbox Magic Patches collection (657 widescreen/720p/60 fps patches), both from xbased
 
 ### Controls
 - On-screen controller with an editable layout. It hides when a physical controller connects.

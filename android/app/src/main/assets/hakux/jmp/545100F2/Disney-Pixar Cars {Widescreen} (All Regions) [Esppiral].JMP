@@ -1,0 +1,10 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Disney/Pixar Cars
+region=All Regions
+version=545100F2 (TQ-242)
+author=Esppiral
+notes=Widescreen
+#Widescreen
+0000FE4200FEFF462EBA683F
+0000FE4200FEFF4600099B3F

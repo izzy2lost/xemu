@@ -1,0 +1,17 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Halo - Combat Evolved
+region=NTSC
+version=4D530004 (MS-004) {55EA3A03} {8A454B8E} {EE2672D1}
+author=Nemesis2000
+notes=
+#Widescreen
+0xFE32B:A0A01F
+#Widescreen
+0xFE337:A0A01F
+#Widescreen
+0x1E80E0:AAAA2A
+#Widescreen
+0x4C651:00E71E
+#Cutscene Letterbox Fix
+0x10A463:540D

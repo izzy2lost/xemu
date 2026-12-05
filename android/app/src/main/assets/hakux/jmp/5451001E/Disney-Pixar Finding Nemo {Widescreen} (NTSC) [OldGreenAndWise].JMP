@@ -1,0 +1,9 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Disney-Pixar Finding Nemo
+region=NTSC
+version=5451001E (TQ-030) {80D5BAB8}
+author=OldGreenAndWise
+notes=Menu select icon visible on left side, usually hidden by 4:3 ratio.
+#16:9
+0x6c548:B80000103F894644B80000803F89465C89465889465483C408C74648CDCCCC3DC7465000000000C7464C00007A448BC65EC3

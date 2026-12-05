@@ -1,0 +1,13 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Broken Sword - The Sleeping Dragon
+region=NTSC+PAL
+version=5451001D (TQ-029)
+author=Sifaw99
+notes=480p Forced.
+#480i (Interlaced) -> 480p (Progressive)
+8B5728508B4730508B472C518B4F0452
+508B4730508B472C518B4F04906A0090
+#480i (Interlaced) -> 480p (Progressive)
+FF85C07D05575757EB21F60524010100
+FF85C0EB05575757EB21F60524010100

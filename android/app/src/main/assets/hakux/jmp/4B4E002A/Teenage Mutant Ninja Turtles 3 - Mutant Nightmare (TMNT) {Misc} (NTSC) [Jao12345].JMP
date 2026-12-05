@@ -1,0 +1,10 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Teenage Mutant Ninja Turtles 3 - Mutant Nightmare (TMNT)
+region=NTSC
+version=4B4E002A (KN-042) {5197BB1D}
+author=Jao12345
+notes=60 FPS
+#60 FPS
+CCCCCCCCCCCCCCCC566A028BF1E8B66A130083C404
+CCCCCCCCCCCCCCCC566A018BF1E8B66A130083C404

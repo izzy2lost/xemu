@@ -1,0 +1,16 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Digimon World 4
+region=NTSC
+version=42410002 (BA-002) {B1399EC5}
+author=Nemesis2000
+notes=Widescreen (UI stretching)
+#Widescreen (Height increase of something to 720)
+D80D94B93000D91C24D944240CD80D94
+D80D86421800D91C24D944240CD80D94
+#480 -> 360 (Possibly a modifier for the HUD to fit)
+C701E0010000C20800CCCCCCCCCCCCCC
+C70168010000C20800CCCCCCCCCCCCCC
+#640 -> 720
+C70780020000C74704E00100008BC3C1
+C707D0020000C74704E00100008BC3C1

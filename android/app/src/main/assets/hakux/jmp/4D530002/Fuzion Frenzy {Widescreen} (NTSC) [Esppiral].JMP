@@ -1,0 +1,9 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Fuzion Frenzy
+region=NTSC
+version=4D530002 (MS-002) {FE69169E} {9ED22CF5}
+author=Esppiral
+notes=Widescreen
+#Widescreen
+0x33B1C:78812B

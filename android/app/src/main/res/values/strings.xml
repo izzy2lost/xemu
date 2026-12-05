@@ -461,7 +461,8 @@
   <string name="hakux_controllers_hint">Each controller becomes the next player the first time it is used. The on-screen controls are always player 1.</string>
   <string name="hakux_controllers_reset">Reset Players</string>
   <string name="hakux_controllers_reset_done">Press a button on each controller, player 1 first</string>
-  <string name="hakux_mods_hint">Mods patch the game\'s code as it starts: a change takes effect when the game starts again. Turn on one frame rate mod at a time.</string>
+  <string name="hakux_mods_hint">Mods patch the game\'s code as it starts: a change takes effect when the game starts again. Turn on one frame rate mod at a time. Xbox Magic Patches (widescreen, 720p, 60 fps...) are listed when they fit this release.</string>
+  <string name="hakux_jmp_unfit">Doesn\'t fit this release: %1$s</string>
   <string name="hakux_mods_none">There are no mods for this game yet.</string>
   <string name="hakux_mods_restart">Restart Game</string>
   <string name="hakux_mods_next_start">The mods change the next time the game starts.</string>

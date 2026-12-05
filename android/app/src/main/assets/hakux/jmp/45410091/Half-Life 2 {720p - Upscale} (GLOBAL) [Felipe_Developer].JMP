@@ -1,0 +1,10 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Half-Life 2
+region=GLOBAL
+version=45410091 (EA-145) {5DC8E588}
+author=Felipe_Developer
+notes=Upscaled 1280x720, apply to HL2_XBOX.xbe, horizontal tiled memory back buffer issue
+# Widescreen - APPLY TO HL2_XBOX.XBE
+04C0040148008002E00101070788040149008002E00101
+04C0040148008002E00102070A88040149008002E00101

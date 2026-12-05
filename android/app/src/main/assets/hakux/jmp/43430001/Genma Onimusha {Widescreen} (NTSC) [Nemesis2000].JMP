@@ -1,0 +1,15 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Genma Onimusha
+region=NTSC
+version=43430001 (CC-001) {AF96577C}
+author=Nemesis2000
+notes=Remove cutsccene letterbox bars
+#Subtitle Position
+0xDC585:80
+#Subtitle Position
+0xDC63A:80
+#Subtitle Position
+0xDC6D9:80
+#Cutscene Letterbox Fix
+0xCDA75:9090909090

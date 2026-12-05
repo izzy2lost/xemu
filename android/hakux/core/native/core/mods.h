@@ -4,6 +4,9 @@
  *
  *   file  <TAB> <disc path> <TAB> <host file>      a disc file replaced or added
  *   patch <TAB> <XBE on the disc> <TAB> <mod> <TAB> <line of its mod.txt section>
+ *   jmp   <TAB> <0|1 on> <TAB> <mod id> <TAB> <host .JMP>   a Magic Patch
+ *                        (magic_patch.h): its records as patch / patchoff lines on
+ *                        the disc's default.xbe, or none if it doesn't fit
  *   patchoff <TAB> ...    the same of a mod that is off: after a savestate
  *                        made with it on, its bytes go back to the disc's
  *   cheat <TAB> <0|1 on> <TAB> <0|1 once> <TAB> <name>
@@ -29,6 +32,9 @@ struct NcKernel;
 
 /* The manifest's path (app_main.c), read at boot. */
 void nc_mods_set_manifest(const char *path);
+/* The .JMP patches the manifest named, after the disc opened: a line each,
+ * "<mod id> TAB <1 fits, 0 not> TAB <why not>" (any thread). */
+const char *nc_mods_jmp_status(void);
 /* After the disc opens: its overlay (files, patches) and the cheats. */
 void nc_mods_install(NcDisc *disc);
 /* Once the title's XBE is in memory and its CPU made: where the cheats

@@ -1,0 +1,15 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Medal of Honor - Rising Sun
+region=All Regions
+version=4541003F (EA-063) {76103C91} {2BBAA70F} {6E59C78F} {C2F4F88D} {FDE162D7}
+author=Nemesis2000
+notes=Widescreen
+#Widescreen
+0x72BC4:D80D24691E00D95940D9442408D9F2DDD8D95944C20800
+#FMV's Fix
+0xEC22C:680000803F6A00506800005544
+#FMV's Fix
+0xEC38C:18528B542430D80DECC50F
+#FMV's Fix
+0xEC5EC:ABAA2ABE

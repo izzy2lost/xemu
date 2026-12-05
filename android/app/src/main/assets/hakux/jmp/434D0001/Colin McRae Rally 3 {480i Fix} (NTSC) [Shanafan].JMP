@@ -1,0 +1,10 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Colin McRae Rally 3
+region=NTSC
+version=434D0001 (CM-001)
+author=Shanafan
+notes=480p Forced
+# 480i (Interlaced) -> 480p (Progressive)
+83C840A3C05B510083C414C383C820A3C05B5100
+83C820A3C05B510083C414C383C800A3C05B5100

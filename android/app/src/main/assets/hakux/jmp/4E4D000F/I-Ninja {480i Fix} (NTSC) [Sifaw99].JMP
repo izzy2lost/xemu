@@ -1,0 +1,13 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=I-Ninja
+region=NTSC
+version=4E4D000F (NM-015) {DA260AF1}
+author=Sifaw99
+notes=480i Fix.<br>I'm not confident in this one, there was a PAL patch too.<br>I-Ninja only had a NA release.
+#480i Fix
+82C920010000894A
+82C940010000894A
+#480i Fix
+81C920010000894A
+82C910000000894A

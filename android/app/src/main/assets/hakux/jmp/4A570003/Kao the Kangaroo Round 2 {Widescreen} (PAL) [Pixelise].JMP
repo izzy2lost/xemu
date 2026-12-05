@@ -1,0 +1,15 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Kao the Kangaroo Round 2
+region=PAL
+version=4A570003 (JW-003) {56D9936B}
+author=Pixelise
+notes=Widescreen.
+#Widescreen
+0x1FDDD:7477E3
+#Widescreen
+0x4BE92:7477E3
+#Widescreen
+0xD28D9:7477E3
+#Widescreen
+0x1F47E4:398EE3

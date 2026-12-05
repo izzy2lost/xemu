@@ -1,0 +1,13 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Antz - Extreme Racing
+region=PAL
+version=454D0001 (EM-001)
+author=Zorlon
+notes=480i Fix
+#480i Fix
+0x214:FFFFFF
+#480i Fix
+0x10e9b1:EB71
+#480i Fix
+0x10ea24:8061289F8BCFE984FFFFFF

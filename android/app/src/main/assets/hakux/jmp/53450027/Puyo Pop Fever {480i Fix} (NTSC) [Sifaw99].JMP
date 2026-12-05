@@ -1,0 +1,10 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Puyo Pop Fever
+region=JPN
+version=53450027 (SE-039) {9E2AC860}
+author=Sifaw99
+notes=480i Fix
+#480i (Interlaced) -> 480p (Progressive)
+8B5728508B4730508B472C518B4F0452
+508B4730508B472C518B4F04906A0090

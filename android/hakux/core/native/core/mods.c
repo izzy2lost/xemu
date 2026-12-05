@@ -4,6 +4,7 @@
 #include "native/core/mods.h"
 
 #include "native/core/cheats.h"
+#include "native/core/magic_patch.h"
 #include "native/core/memscan.h"
 #include "native/cpu/cpu.h"
 #include "native/dev/dev.h"
@@ -11,6 +12,7 @@
 #include "hw/xbox/hle/host.h"
 
 #include <ctype.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -375,6 +377,99 @@ void nc_mods_after_load(NcKernel *k, const char *image_path)
 
 /* ---- the manifest ---- */
 
+/* ---- Magic Patches (.JMP: magic_patch.h) ---- */
+
+/* Each .JMP the manifest named, whether it fits this disc's default.xbe and
+ * why not, for the app's Mods dialog (nc_mods_jmp_status). */
+#define JMP_MAX 64
+static struct { char id[128]; bool fits; char why[160]; } g_jmp[JMP_MAX];
+static unsigned g_njmp;
+static pthread_mutex_t g_jmp_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t *g_jmp_xbe;          /* the disc's own default.xbe, read once a boot */
+static uint32_t g_jmp_xbe_len;
+static bool g_jmp_xbe_tried;
+
+static void patch(NcDisc *disc, const char *xbe, const char *mod, const char *line, bool on);
+static char *field(char **s);
+
+static void jmp_status(const char *id, bool fits, const char *why)
+{
+    pthread_mutex_lock(&g_jmp_lock);
+    if (g_njmp < JMP_MAX) {
+        snprintf(g_jmp[g_njmp].id, sizeof(g_jmp[0].id), "%s", id);
+        g_jmp[g_njmp].fits = fits;
+        snprintf(g_jmp[g_njmp].why, sizeof(g_jmp[0].why), "%s", why);
+        for (char *c = g_jmp[g_njmp].why; *c; c++) {
+            *c = *c == '\t' || *c == '\n' ? ' ' : *c;
+        }
+        g_njmp++;
+    }
+    pthread_mutex_unlock(&g_jmp_lock);
+}
+
+/* "jmp <TAB> <0|1 on> <TAB> <mod id> <TAB> <host .JMP>": its records as the
+ * patch lines they come to on this disc's default.xbe (the disc's bytes, as
+ * the patcher wrote the file), or none when it doesn't fit */
+static void jmp(NcDisc *disc, bool on, const char *id, const char *path)
+{
+    if (!g_jmp_xbe_tried) {
+        g_jmp_xbe_tried = true;
+        NcDiscFile f;
+        if (nc_disc_find_orig(disc, "default.xbe", &f) && f.size >= 0x1000 && f.size <= (64u << 20) &&
+            (g_jmp_xbe = malloc((size_t)f.size)) &&
+            !nc_disc_read_orig(disc, &f, 0, g_jmp_xbe, (size_t)f.size)) {
+            free(g_jmp_xbe);
+            g_jmp_xbe = NULL;
+        }
+        g_jmp_xbe_len = g_jmp_xbe ? (uint32_t)f.size : 0;
+    }
+    uint32_t title_id = 0;
+    if (g_jmp_xbe) {
+        const uint32_t cert = nc_rd32(g_jmp_xbe + 0x118) - nc_rd32(g_jmp_xbe + 0x104);
+        title_id = cert + 12 <= g_jmp_xbe_len ? nc_rd32(g_jmp_xbe + cert + 8) : 0;
+    }
+    char *buf = NULL;
+    size_t blen = 0;
+    FILE *out = open_memstream(&buf, &blen);
+    char why[160] = "";
+    const int n = out ? nc_jmp_lines(path, g_jmp_xbe, g_jmp_xbe_len, title_id, out, id, on, NULL, why, sizeof(why))
+                      : -1;
+    if (out) {
+        fclose(out);
+    }
+    if (n < 0) {
+        nc_log("hakuX-native-mods", "%s: doesn't fit this disc: %s", id, why[0] ? why : "no memory");
+        jmp_status(id, false, why);
+    } else {
+        jmp_status(id, true, "");
+        nc_log("hakuX-native-mods", "%s: %d records%s", id, n, on ? "" : " (off)");
+        for (char *l = buf, *e; l && *l; l = e) {
+            e = strchr(l, '\n');
+            if (e) {
+                *e++ = 0;
+            }
+            char *s = l;
+            const char *kind = field(&s), *xbe = field(&s), *mod = field(&s);
+            patch(disc, xbe, mod, s, kind[5] != 'o');
+        }
+    }
+    free(buf);
+}
+
+const char *nc_mods_jmp_status(void)
+{
+    static char text[JMP_MAX * 300];
+    pthread_mutex_lock(&g_jmp_lock);
+    size_t at = 0;
+    text[0] = 0;
+    for (unsigned i = 0; i < g_njmp && at < sizeof(text); i++) {
+        at += (size_t)snprintf(text + at, sizeof(text) - at, "%s\t%d\t%s\n", g_jmp[i].id, g_jmp[i].fits,
+                               g_jmp[i].why);
+    }
+    pthread_mutex_unlock(&g_jmp_lock);
+    return text;
+}
+
 static char *field(char **s)
 {
     char *f = *s, *t = strchr(f, '\t');
@@ -397,7 +492,10 @@ void nc_mods_install(NcDisc *disc)
         nc_log("hakuX-native-mods", "no manifest at %s", g_manifest);
         return;
     }
-    char line[1024];
+    pthread_mutex_lock(&g_jmp_lock);
+    g_njmp = 0;
+    pthread_mutex_unlock(&g_jmp_lock);
+    char line[2048];
     unsigned files = 0, bad = 0, lines = 0;
     bool sealed = false, have_cheat = false;
     while (fgets(line, sizeof(line), fp)) {
@@ -423,7 +521,11 @@ void nc_mods_install(NcDisc *disc)
             nc_disc_overlay_seal(disc);
             sealed = true;
         }
-        if (!strcmp(kind, "patch") || !strcmp(kind, "patchoff")) {
+        if (!strcmp(kind, "jmp")) {
+            const bool on = atoi(field(&s)) != 0;
+            const char *id = field(&s);
+            jmp(disc, on, id, s);
+        } else if (!strcmp(kind, "patch") || !strcmp(kind, "patchoff")) {
             const char *xbe = field(&s), *mod = field(&s);
             patch(disc, xbe, mod, s, kind[5] != 'o');
         } else if (!strcmp(kind, "cheat")) {
@@ -440,6 +542,10 @@ void nc_mods_install(NcDisc *disc)
         }
     }
     fclose(fp);
+    free(g_jmp_xbe);                    /* (only the boot's records needed it) */
+    g_jmp_xbe = NULL;
+    g_jmp_xbe_len = 0;
+    g_jmp_xbe_tried = false;
     if (!sealed) {
         nc_disc_overlay_seal(disc);
     }

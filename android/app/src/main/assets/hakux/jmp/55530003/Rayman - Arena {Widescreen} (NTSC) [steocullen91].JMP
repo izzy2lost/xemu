@@ -1,0 +1,10 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Rayman - Arena
+region=NTSC
+version=55530003 (US-003) {293A7EFF}
+author=steocullen91
+notes=Widescreen
+#Widescreen
+8B4E58680000003F
+8B4E586800001C3F

@@ -839,10 +839,22 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       setText(R.string.hakux_mods_hint)
       setPadding(pad, (8 * dp).toInt(), pad, (8 * dp).toInt())
     })
+    // Magic Patches the core found don't fit this disc's default.xbe: left out, unless one is on
+    val jmpStatus = jmpStatus()
     // 60 fps before 120 fps: by the number a folder starts with (the manifest keeps folder order)
-    val shown = mods.sortedWith(compareBy({ it.id.takeWhile(Char::isDigit).toIntOrNull() ?: Int.MAX_VALUE }, { it.id }))
+    val shown = mods
+      .filter { m -> m.jmp == null || jmpStatus[m.id]?.first != false || m.id in before }
+      .sortedWith(compareBy({ it.id.takeWhile(Char::isDigit).toIntOrNull() ?: Int.MAX_VALUE }, { it.id }))
+    if (shown.isEmpty()) {
+      Toast.makeText(this, R.string.hakux_mods_none, Toast.LENGTH_SHORT).show()
+      done()
+      return
+    }
     val list = checkList(
-      shown.map { it.name to it.description },
+      shown.map { m ->
+        val why = jmpStatus[m.id]?.takeIf { !it.first }?.second
+        m.name to (if (why != null) getString(R.string.hakux_jmp_unfit, why) else m.description)
+      },
       BooleanArray(shown.size) { shown[it].id in before },
     ) { i, on -> choices.set(shown[i].id, on) }
     content.addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -862,6 +874,13 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       }
       .show()
   }
+
+  /** The core's word on each Magic Patch of the run (nativeJmpStatus): id -> (fits, why not). */
+  private fun jmpStatus(): Map<String, Pair<Boolean, String>> =
+    runCatching { nativeJmpStatus() }.getOrDefault("").lines().mapNotNull { line ->
+      val f = line.split('\t')
+      if (f.size < 2) null else f[0] to Pair(f[1] == "1", f.getOrElse(2) { "" })
+    }.toMap()
 
   /**
    * A list of switches for the mods and cheats dialogs: each row a name, what it does
@@ -1574,6 +1593,7 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     @JvmStatic external fun nativeSetPads(mask: Int)
     /** A cheat of the core's (its number there) on or off, from the next vblank. */
     @JvmStatic external fun nativeSetCheat(index: Int, on: Boolean)
+    @JvmStatic external fun nativeJmpStatus(): String
     /** A cheat added to the running game, or only checked (dry): "<its number>" or "!<why not>". */
     @JvmStatic external fun nativeAddCheat(name: String, code: String, on: Boolean, once: Boolean, dry: Boolean): String
     /** Saves the running game to path (not on the UI thread): null, or why it couldn't. */

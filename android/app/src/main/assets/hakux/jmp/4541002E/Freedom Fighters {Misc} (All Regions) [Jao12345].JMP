@@ -1,0 +1,10 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Freedom Fighters
+region=All Regions
+version=4541002E (EA-046)
+author=Jao12345
+notes=60 FPS
+#60 FPS
+19CCEB16C7864013000002000080EB0AC786401300000100
+19CCEB16C7864013000001000000EB0AC786401300000100

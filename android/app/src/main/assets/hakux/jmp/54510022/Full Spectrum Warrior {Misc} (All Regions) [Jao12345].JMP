@@ -1,0 +1,10 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Full Spectrum Warrior
+region=All Regions
+version=54510022 (TQ-034)
+author=Jao12345
+notes=60 FPS
+#60 FPS
+0000008B8EC06A0000B8020000803BC87477538A5C240C84
+0000008B8EC06A0000B8010000003BC87477538A5C240C84

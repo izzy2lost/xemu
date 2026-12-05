@@ -301,6 +301,25 @@ EXPORT JNIEXPORT jstring JNICALL Java_com_izzy2lost_x1box_hakux_HakuxCoreActivit
     return (*env)->NewStringUTF(env, out);
 }
 
+/* The Magic Patches (.JMP) the run's manifest named, whether each fits the
+ * disc (native/core/mods.h): "id TAB 1|0 TAB why" lines, empty before boot. */
+EXPORT JNIEXPORT jstring JNICALL Java_com_izzy2lost_x1box_hakux_HakuxCoreActivity_nativeJmpStatus(JNIEnv *env,
+                                                                                            jclass cls)
+{
+    char *t = strdup(nc_mods_jmp_status());
+    if (!t) {
+        return (*env)->NewStringUTF(env, "");
+    }
+    for (char *c = t; *c; c++) {
+        if ((unsigned char)*c >= 0x80) {
+            *c = '?';                   /* (NewStringUTF takes modified UTF-8) */
+        }
+    }
+    jstring s = (*env)->NewStringUTF(env, t);
+    free(t);
+    return s;
+}
+
 /* The rumble the title last sent to that player: left << 16 | right. */
 EXPORT JNIEXPORT jint JNICALL Java_com_izzy2lost_x1box_hakux_HakuxCoreActivity_nativeGetRumble(JNIEnv *env,
                                                                                          jclass cls, jint player)

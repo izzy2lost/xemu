@@ -1,0 +1,10 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=DreamWorks - Over the Hedge
+region=GLOBAL
+version=41560058 (AV-088)
+author=Sifaw99
+notes=480p Forced
+# 480i (Interlaced) -> 480p (Progressive)
+83C82089470CE8
+90909089470CE8

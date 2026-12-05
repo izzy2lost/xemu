@@ -1,0 +1,9 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Driv3r
+region=Global
+version=49470038 (IG-056)
+author=Jao12345
+notes=60 FPS
+#60 FPS
+0x18a16a:00000000

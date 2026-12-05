@@ -1,0 +1,10 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Dead or Alive Ultimate
+region=NTSC
+version=54430006 (TC-006)
+author=Nemesis2000
+notes=This is for Dead or Alive 1, so apply to the DOA:1 xbe
+#Widescreen
+713DAA3F
+96FCE23F

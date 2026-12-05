@@ -1,0 +1,10 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Gauntlet - Seven Sorrows
+region=NTSC
+version=4D570022 (MW-034) {C29AD34E}
+author=Nemesis2000
+notes=Widescreen
+#Widescreen
+0080780D007506D9442404EB0ED94424
+0080780D00EB06D9442404EB0ED94424

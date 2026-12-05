@@ -1,0 +1,9 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Fatal Frame (Project Zero)
+region=PAL
+version=4D530059 (MS-089) {BED2FCCC}
+author=Esppiral
+notes=Widescreen
+#Widescreen
+0x81F6A:9D6827

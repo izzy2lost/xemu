@@ -1,0 +1,13 @@
+#Jay's Magic Patcher (www.jayxbox.com)
+system=Xbox
+game-title=Digimon Rumble Arena 2
+region=NTSC
+version=42410001 (BA-001) {8B64357B}
+author=Nemesis2000/icup321
+notes=Both authors made this identical patch
+#Widescreen
+0x80b5b:02AF27
+#Widescreen
+0x80b77:8B1544942900D905FC2C29009090
+#Widescreen
+0xc5f2e:8B1548F32900D905FC2C29009090
