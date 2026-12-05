@@ -79,6 +79,7 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   private var fastForward = false
   /** The game's cheats (by its disc release); null: the disc's XBE couldn't be read. */
   private var cheatStore: HakuxCheatStore? = null
+  private var trainerStore: HakuxTrainerStore? = null
   /** The disc release's key (4D530004.9) and the mods hakuX has for it. */
   private var gameKey: String? = null
   private var gameMods: List<HakuxMod> = emptyList()
@@ -151,6 +152,7 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     vkDriverArg()?.let { args += it }
     keysArg(hdd)?.let { args += it }
     modsArg()?.let { args += it }
+    args += trainerArgs()
     (lanArg() ?: natArg())?.let { args += it }
     return args.toTypedArray()
   }
@@ -243,6 +245,62 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       .getOrNull() ?: return null
     cheats.forEachIndexed { i, c -> cheatIndex[c.name] = i }
     return "mods=${manifest.absolutePath}"
+  }
+
+  /** "xcheat=" for each built-in trainer with an option on for this release (HakuxTrainerStore). */
+  private fun trainerArgs(): List<String> {
+    val key = discMeta?.gameKey ?: return emptyList()
+    val store = HakuxTrainerStore(this, key).also { trainerStore = it }
+    return runCatching { store.launchArgs() }
+      .onFailure { Log.e(TAG, "trainers: ${it.message}") }
+      .getOrDefault(emptyList())
+  }
+
+  /** This release's built-in trainer options, with the ones on still listed. */
+  private fun trainerOptions(): List<HakuxTrainerOption> {
+    val meta = discMeta ?: return emptyList()
+    val store = trainerStore ?: return emptyList()
+    return HakuxTrainerStore.optionsFor(this, meta.titleId, meta.buildTime, store.states())
+  }
+
+  /**
+   * The built-in trainers' options, each on or off. A trainer runs before the game's
+   * code, so a change takes the game's next start: Restart starts it again now.
+   */
+  private fun showTrainers() {
+    val store = trainerStore ?: return
+    val options = trainerOptions()
+    if (options.isEmpty()) return
+    val done = holdPause()
+    val before = store.states()
+    var restart = false
+    val dp = resources.displayMetrics.density
+    val pad = (24 * dp).toInt()
+    val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    content.addView(TextView(this).apply {
+      setText(R.string.hakux_trainers_hint)
+      setPadding(pad, (8 * dp).toInt(), pad, (8 * dp).toInt())
+    })
+    val list = checkList(
+      options.map { it.label to it.trainer.name },
+      BooleanArray(options.size) { store.isOn(options[it]) },
+    ) { i, on -> store.set(options[i], on) }
+    content.addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+    MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Xemu_RoundedDialog)
+      .setTitle(R.string.hakux_trainers)
+      .setView(content)
+      .setPositiveButton(R.string.hakux_mods_restart) { _, _ -> restart = true }
+      .setNegativeButton(R.string.hakux_cheats_close, null)
+      .setOnDismissListener {
+        val changed = store.states() != before
+        when {
+          restart -> restartGame()
+          changed -> Toast.makeText(this, R.string.hakux_trainers_next_start, Toast.LENGTH_LONG).show()
+        }
+        hideSystemBars()
+        done()
+      }
+      .show()
   }
 
   /**
@@ -892,6 +950,20 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       setPadding(pad, (8 * dp).toInt(), pad, (8 * dp).toInt())
     })
     lateinit var dialog: androidx.appcompat.app.AlertDialog
+    val trainers = trainerOptions().size
+    if (trainers > 0) {
+      content.addView(com.google.android.material.button.MaterialButton(
+        this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle,
+      ).apply {
+        text = getString(R.string.hakux_trainers_open, trainers)
+        setOnClickListener {
+          next = { showTrainers() }
+          dialog.dismiss()
+        }
+      }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+        setMargins(pad, 0, pad, (8 * dp).toInt())
+      })
+    }
     if (cheats.isNotEmpty()) {
       val list = checkList(
         cheats.map { it.name to it.note },

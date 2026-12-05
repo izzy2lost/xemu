@@ -34,11 +34,14 @@ object XbeMetadataReader {
      * derives each with the BIOS's certificate key (HakuxSaveResigner).
      */
     val saveKeys: Map<Long, ByteArray> = emptyMap(),
+    /** The XBE header's build time (+0x114): the built-in trainers name the builds they patch. */
+    val buildTime: Long = 0,
   ) {
     /** The disc release's key, title ID and version (4D530004.9), as hakuX keys mods and cheats. */
     val gameKey: String get() = String.format(java.util.Locale.ROOT, "%08X.%d", titleId, version)
   }
 
+  private const val XBE_BUILD_TIME = 0x114
   private const val SECTOR_SIZE = 2048L
   private const val VOLUME_DESCRIPTOR_OFFSET = 32L * SECTOR_SIZE
   private const val VOLUME_DESCRIPTOR_SIZE = 0x800
@@ -262,7 +265,7 @@ object XbeMetadataReader {
         if (alt != 0L && alt !in saveKeys) saveKeys[alt] = key(certificate + CERTIFICATE_ALT_SIGNATURE_KEYS + i * 16)
       }
     }
-    return Metadata(titleId, name.toString().trim(), icon, version, saveKeys)
+    return Metadata(titleId, name.toString().trim(), icon, version, saveKeys, u32(headers, XBE_BUILD_TIME))
   }
 
   /*

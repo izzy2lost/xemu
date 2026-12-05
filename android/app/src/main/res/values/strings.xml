@@ -470,6 +470,10 @@
   <string name="hakux_cheats_add">Add</string>
   <string name="hakux_cheats_import">Import</string>
   <string name="hakux_cheats_close">Close</string>
+  <string name="hakux_trainers">Built-in Trainers</string>
+  <string name="hakux_trainers_open">Built-in trainers (%1$d) ›</string>
+  <string name="hakux_trainers_hint">Trainers from the Xbox scene, made for this release of the game. They patch the game as it starts: a change takes effect when the game starts again.</string>
+  <string name="hakux_trainers_next_start">The trainers change the next time the game starts.</string>
   <string name="hakux_cheat_add_title">Add Cheat</string>
   <string name="hakux_cheat_name">Name</string>
   <string name="hakux_cheat_code">Code lines, e.g.\nw32 0x0034A5C8 99</string>

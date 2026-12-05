@@ -2,6 +2,7 @@
  * hakuX native core — boot and run a title.
  */
 #include "native/core/core.h"
+#include "native/core/xcheat.h"
 #include "native/dev/dev.h"
 #include "native/dev/usb.h"
 #include "native/hle/hle_native.h"
@@ -262,7 +263,12 @@ bool nc_core_boot(NcCore *c, int disc_fd)
     if (c->xbe.stack_commit > stack) {
         stack = nc_align_up(c->xbe.stack_commit, NC_PAGE);
     }
-    g_boot = nc_kernel_boot_thread(&c->kernel, c->cpu, c->xbe.info.entry, stack);
+    /* the built-in trainers chosen for this title (core/xcheat.c): run before
+     * the entry point; a savestate already holds what they patched */
+    const uint32_t start = g_loadstate[0] ? c->xbe.info.entry
+                                          : nc_xcheat_install(&c->kernel, &c->vm, c->xbe.info.entry,
+                                                              c->xbe.info.title_id);
+    g_boot = nc_kernel_boot_thread(&c->kernel, c->cpu, start, stack);
     if (!g_boot) {
         return boot_failed("The emulated CPU couldn't start.");
     }

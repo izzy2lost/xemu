@@ -16,7 +16,8 @@
  *            "pads=<mask>" the players with a controller plugged in (hex,
  *            bit n player n + 1; default player 1) and "padinput=sdl" the
  *            legacy input (the first SDL gamepad as player 1); "mods=<file>"
- *            the run's mods and cheats (native/core/mods.h)
+ *            the run's mods and cheats (native/core/mods.h); "xcheat=<file>|<states>"
+ *            a built-in trainer and its options (native/core/xcheat.h), up to 8
  *
  * The core boots and runs on its own thread (FEX keeps per-thread state, so
  * boot and run share it). This thread owns the window: it hands the
@@ -29,6 +30,7 @@
 #include "native/core/core.h"
 #include "native/core/irq.h"
 #include "native/core/mods.h"
+#include "native/core/xcheat.h"
 #include "native/dev/dev.h"
 #include "native/dev/usb.h"
 #include "native/kernel/kernel.h"
@@ -671,6 +673,17 @@ EXPORT int SDL_main(int argc, char *argv[])
         if (!strncmp(argv[i], "loadstate=", 10)) {
             nc_core_set_loadstate(argv[i] + 10);       /* boot into a savestate (native/state) */
             nc_log("hakuX-app", "savestate %s", argv[i] + 10);
+        }
+        if (!strncmp(argv[i], "xcheat=", 7)) {
+            /* a built-in trainer and its options' states: <file>|<1s and 0s> (core/xcheat.h) */
+            char path[1024];
+            snprintf(path, sizeof(path), "%s", argv[i] + 7);
+            char *bar = strrchr(path, '|');
+            if (bar) {
+                *bar = 0;
+            }
+            nc_xcheat_set(path, bar ? bar + 1 : "");
+            nc_log("hakuX-app", "trainer %s", argv[i] + 7);
         }
         if (!strncmp(argv[i], "mods=", 5)) {
             nc_mods_set_manifest(argv[i] + 5);         /* read as the disc opens */

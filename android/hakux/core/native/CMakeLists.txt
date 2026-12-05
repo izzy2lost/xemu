@@ -36,6 +36,7 @@ add_library(hakux_native STATIC
   core/mods.c
   core/cheats.c
   core/memscan.c
+  core/xcheat.c
   core/core.c
   core/mmio.c
   core/irq.c
