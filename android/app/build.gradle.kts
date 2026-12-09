@@ -99,9 +99,11 @@ val syncHakuxMods by tasks.registering(SyncHakuxModsTask::class) {
 
 android {
   namespace = "com.izzy2lost.x1box"
-  compileSdk = 36
-  buildToolsVersion = "36.1.0"
-  ndkVersion = "30.0.15729638"
+  compileSdk {
+    version = release(37) { minorApiLevel = 2 }
+  }
+  buildToolsVersion = "37.0.0"
+  ndkVersion = "30.0.16248370"
 
   defaultConfig {
     applicationId = "com.izzy2lost.x1box"
@@ -111,7 +113,7 @@ android {
      * emulator thread. Native ELF TLS needs API 29+.
      */
     minSdk = 29
-    targetSdk = 36
+    targetSdk = 37
 
     versionCode = 35
     versionName = "1.3.4"

@@ -18,7 +18,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 android=$(cd "$here/.." && pwd)
 build_type=${1:-Release}
-ndk=${ANDROID_NDK_HOME:-$HOME/Android/Sdk/ndk/30.0.15729638}
+ndk=${ANDROID_NDK_HOME:-$HOME/Android/Sdk/ndk/30.0.16248370}
 deps=$here/.deps
 build=$here/.build/$build_type
 out=$android/app/build/hakux-jniLibs/arm64-v8a
