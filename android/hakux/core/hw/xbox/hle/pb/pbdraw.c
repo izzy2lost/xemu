@@ -137,6 +137,9 @@ typedef struct PbTex {
     uint32_t pal_hash;
     uint64_t checked;                   /* the epoch it was last checked at */
     uint64_t edge_hash[2];              /* its bytes on its first and last pages, at definition */
+    uint64_t full_hash;                 /* all its bytes, at definition */
+    bool bits_lost;                     /* another entry over its memory took (cleared) dirty
+                                           bits it hadn't seen: judged by full_hash next */
     bool ok;                            /* defined (else it can't be: not again) */
 } PbTex;
 
@@ -2522,13 +2525,47 @@ static bool edge_dirty(uint32_t page)
     return hle_host_mem_dirty((uint32_t)(hle_ram_addr_base() + page));
 }
 
-static bool tex_written(const PbTex *t)
+/* t's inner pages (those wholly its own: all but the first and last) by
+ * their dirty bits, which the test clears: true when written since the last
+ * test. */
+static bool tex_mid_dirty_bits(const PbTex *t)
+{
+    const uint32_t lo = t->pa, hi = lo + t->bytes, p0 = lo & ~4095u, pl = (hi - 1) & ~4095u;
+    return t->bytes && pl > p0 + 4096 && hle_mem_written(p0 + 4096, pl - p0 - 4096);
+}
+
+/* t cleared dirty bits that were set over its memory: the other entries
+ * there are told to compare their bytes instead. The bits are one per page,
+ * so an entry with the same texels and another palette (or format, or size,
+ * or on a shared page) never saw the write and kept its old image: Samurai
+ * Shodown V draws its scrolling backgrounds as palette-swapped 64 x 64 tiles
+ * from memory it refills, and tiles showed other tiles' texels in the wrong
+ * colours. */
+static void tex_bits_taken(const PbTex *t)
+{
+    const uint32_t lo = t->pa & ~4095u, hi = (t->pa + t->bytes + 4095) & ~4095u;
+    for (unsigned i = 0; i < TEX_SLOTS; i++) {
+        PbTex *o = &g_pd.tex[i];
+        if (o != t && o->id && o->ok && o->bytes && o->pa < hi && o->pa + o->bytes > lo) {
+            o->bits_lost = true;
+        }
+    }
+}
+
+static bool tex_written(PbTex *t)
 {
     if (!t->bytes) {
         return false;
     }
     const uint32_t lo = t->pa, hi = lo + t->bytes, p0 = lo & ~4095u, pl = (hi - 1) & ~4095u;
-    const bool mid = pl > p0 + 4096 && hle_mem_written(p0 + 4096, pl - p0 - 4096);
+    const bool mid = tex_mid_dirty_bits(t);
+    if (mid) {
+        tex_bits_taken(t);
+    }
+    if (t->bits_lost) {
+        t->bits_lost = false;
+        return mid || span_hash(lo, t->bytes) != t->full_hash;
+    }
     const bool first = edge_dirty(p0) && span_hash(lo, MIN(hi, p0 + 4096) - lo) != t->edge_hash[0];
     const bool last = pl != p0 && edge_dirty(pl) && span_hash(pl, hi - pl) != t->edge_hash[1];
     return mid || first || last;
@@ -2742,8 +2779,14 @@ static uint32_t texture(unsigned s, bool *unset, bool *lin)
         t->pa = pa;
         t->bytes = bytes;
         t->pal_hash = pal_hash;
+        t->bits_lost = false;
         if (t->ok) {
-            hle_mem_written(pa, bytes);             /* clean from this definition on */
+            /* clean from this definition on: bits set there were a write
+             * the others over that memory may not have seen */
+            if (hle_mem_written(pa, bytes)) {
+                tex_bits_taken(t);
+            }
+            t->full_hash = span_hash(pa, bytes);
             tex_edges_set(t);
             mem_supersedes(pa, bytes);
             g_pd.tex_defs++;
