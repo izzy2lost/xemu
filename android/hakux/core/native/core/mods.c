@@ -173,7 +173,7 @@ static void patch(NcDisc *disc, const char *xbe, const char *mod, const char *li
             p++;
         }
     }
-    HleXbeInfo x;
+    static HleXbeInfo x; /* large: 1024 sections */
     uint32_t off;
     if (*colon != ':' || !nnew || (nold && nold != nnew) || (*p && *p != '#')) {
         nc_log("hakuX-native-mods", "%s: [%s] \"%s\": not a patch", mod, xbe, line);

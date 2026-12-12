@@ -365,12 +365,15 @@ static uint32_t rd32(const uint8_t *p)
 /* A file offset's address and how many bytes from it stay in its range (the
  * headers', to the first section's data, or a section's raw data: as
  * core/mods.c's xbe_offset maps them back); 0 when it loads nowhere. */
+/* Spikeout: Battle Street has 398 sections (HLE_XBE_MAX_SECTIONS) */
+#define XBE_MAX_SECTIONS 1024u
+
 static uint32_t to_va(const uint8_t *x, uint32_t len, uint32_t o, uint32_t *va)
 {
     const uint32_t base = rd32(x + 0x104), hsize = rd32(x + 0x108), nsec = rd32(x + 0x11C);
     const uint32_t secs = rd32(x + 0x120) - base;
     uint32_t hdr_end = 0x1000;
-    for (uint32_t k = 0; k < nsec && k < 256 && secs + (k + 1) * 0x38 <= len; k++) {
+    for (uint32_t k = 0; k < nsec && k < XBE_MAX_SECTIONS && secs + (k + 1) * 0x38 <= len; k++) {
         const uint32_t raw = rd32(x + secs + k * 0x38 + 0xC);
         hdr_end = raw < hdr_end ? raw : hdr_end;
     }
@@ -379,7 +382,7 @@ static uint32_t to_va(const uint8_t *x, uint32_t len, uint32_t o, uint32_t *va)
         *va = base + o;
         return hdr_end - o;
     }
-    for (uint32_t k = 0; k < nsec && k < 256 && secs + (k + 1) * 0x38 <= len; k++) {
+    for (uint32_t k = 0; k < nsec && k < XBE_MAX_SECTIONS && secs + (k + 1) * 0x38 <= len; k++) {
         const uint8_t *sh = x + secs + k * 0x38;
         const uint32_t sva = rd32(sh + 4), raw = rd32(sh + 0xC), rsize = rd32(sh + 0x10);
         if (o >= raw && o - raw < rsize) {
@@ -401,7 +404,7 @@ static long find_bytes(const uint8_t *x, uint32_t len, const uint8_t *f, uint32_
 }
 
 /* the bytes at file offset o as patch lines (old -> new when old); false if
- * some of them load nowhere */
+ * a byte it changes loads nowhere */
 static bool emit(FILE *out, const uint8_t *x, uint32_t len, uint32_t o, const uint8_t *old, const uint8_t *neu,
                  uint32_t n, const char *id, bool on)
 {
@@ -409,6 +412,13 @@ static bool emit(FILE *out, const uint8_t *x, uint32_t len, uint32_t o, const ui
         uint32_t va = 0;
         uint32_t k = to_va(x, len, o + done, &va);
         if (!k) {
+            /* Page padding between sections is never loaded: a record whose
+             * match starts in it (Spikeout's 720p one, 2 zero bytes before
+             * ssn_mana) is fine as long as it leaves those bytes alone. */
+            if (x[o + done] == neu[done]) {
+                done++;
+                continue;
+            }
             return false;
         }
         k = k < n - done ? k : n - done;

@@ -432,7 +432,7 @@ void nc_kernel_loaded_fixups(NcKernel *k, uint32_t title_id)
     pgr_idle_voice_fixup(k, title_id);
     const uint32_t base = k->xbe_base;
     const uint32_t nsec = nc_vm_rd32(k->vm, base + 0x11C), secs = nc_vm_rd32(k->vm, base + 0x120);
-    for (uint32_t i = 0; i < nsec && i < 256; i++) {
+    for (uint32_t i = 0; i < nsec && i < HLE_XBE_MAX_SECTIONS; i++) {
         const uint32_t s = secs + i * 0x38;
         const uint32_t va = nc_vm_rd32(k->vm, s + 0x04), vsize = nc_vm_rd32(k->vm, s + 0x08);
         if (!nc_vm_rd32(k->vm, s + 0x18) || !vsize || !section_mapped(k->vm, va, vsize)) {
