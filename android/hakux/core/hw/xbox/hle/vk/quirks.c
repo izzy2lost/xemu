@@ -28,6 +28,15 @@ static bool qualcomm_proprietary(const HleDriver *d)
     return d->drv.driverID == VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
 }
 
+/* Halo 2 on Lenovo's stock Adreno 750 driver (0x802fa01c): Ivory Tower's
+ * walls missing; re-recording draw state after a pipeline bind restores them
+ * (BoxForever 3.2.1). */
+static bool needs_state_after_pipeline(const HleDriver *d)
+{
+    return g_hle.title.xbe.title_id == 0x4D530064u && qualcomm_proprietary(d) &&
+           d->props.driverVersion == 0x802fa01cu && !strcmp(d->props.deviceName, "Adreno (TM) 750");
+}
+
 static bool mesa_turnip(const HleDriver *d)
 {
     return d->drv.driverID == VK_DRIVER_ID_MESA_TURNIP;
@@ -102,7 +111,7 @@ static const HleQuirk k_quirks[] = {
      * layer with a per-vertex mask (v4); after a pipeline change the draw
      * read v4 from offset 144 of the vertex instead of 64 (wrong letters). */
     { HLE_QUIRK_VI_AFTER_PIPELINE, "vi_after_pipeline", qualcomm_proprietary },
-    { HLE_QUIRK_STATE_AFTER_PIPELINE, "state_after_pipeline", NULL },
+    { HLE_QUIRK_STATE_AFTER_PIPELINE, "state_after_pipeline", needs_state_after_pipeline },
     /* Turnip: Halo's floors flashed unlit in single frames, its lighting
      * passes over the base pass split by a mid-frame kick; the stock Adreno
      * driver drew them right (A/B, 2026-10-14). */

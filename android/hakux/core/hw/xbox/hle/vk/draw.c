@@ -3330,6 +3330,7 @@ void hle_draw_cmd_draw(const HleCmdDraw *c, VkCommandBuffer cb, uint32_t rt_id, 
         k.vk.wbuf = wbuf;
         k.vk.zfree = !ds || s->rs[RS_ZENABLE] == 0;
         k.vk.zclamp = zclamp;
+        k.vk.arl_floor = g_hle.title.xbe.title_id == 0x4d53002au;   /* Midtown Madness 3 */
     } else {
         k.vs.wbuf = wbuf;
         k.vs.zclamp = zclamp;

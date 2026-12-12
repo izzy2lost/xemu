@@ -67,6 +67,10 @@ void nc_hle_after_sysop(NcKernel *k);
 /* Guest-write tracking (dirty.c), from any thread's SIGSEGV/SIGBUS: a write
  * to a page protected for tracking. Returns false if it isn't one. */
 bool nc_hle_dirty_fault(const siginfo_t *info);
+/* A tracked page's first guest store opens every view of it, not just the
+ * one it came through (core.c: OutRun 2006 crashed in its startup videos
+ * with one view open; BoxForever 3.1.4). */
+extern bool g_nc_wp_all_views;
 
 /* debug: NC_WATCHPA="pa:len[:seconds]" (hex, then decimal), stores to that
  * guest RAM logged (hakuX-native-watch), armed after the seconds: a guest

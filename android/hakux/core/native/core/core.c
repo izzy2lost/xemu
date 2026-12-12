@@ -244,6 +244,24 @@ bool nc_core_boot(NcCore *c, int disc_fd)
         nc_kernel_launch_page_restore(&c->kernel, page);
     }
     nc_kernel_title_fixups(&c->kernel, &c->xbe.info);
+    /* From BoxForever 3.2.0/3.2.1. Project Gotham Racing pins ordinary heap
+     * pages for DMA: keep them below the contiguous range a track loads into
+     * (track loads and race exit). */
+    const uint32_t title_id = c->xbe.info.title_id;
+    c->vm.prefer_low_commits = title_id == 0x4d530003u && c->vm.ram_size == NC_RAM_RETAIL;
+    /* The Sands of Time uses about 1 MiB more Xbox RAM in its first level
+     * when reads complete at host speed; Morrowind (original and GOTY) needs
+     * console read timing in exterior cell loads. */
+    c->kernel.pace_reads = title_id == 0x5553001du || title_id == 0x42530001u || title_id == 0x42530005u;
+    if (c->kernel.pace_reads) {
+        nc_log("hakuX-native-io", "console read timing for %08x", title_id);
+    }
+    g_nc_wp_all_views = title_id == 0x53450088u;  /* OutRun 2006 */
+    /* True Crime: New York City */
+    c->kernel.limit_dvd_streaming = title_id == 0x41560045u;
+    if (c->kernel.limit_dvd_streaming) {
+        nc_log("hakuX-native-io", "DVD streaming limited to 6 MB/s and 100 reads/s for %08x", title_id);
+    }
 
     NcCpuConfig cfg = {
         .membase = c->vm.base,
@@ -288,7 +306,7 @@ bool nc_core_boot(NcCore *c, int disc_fd)
             nc_hle_set_fatal(NC_FATAL_STATE, why);
             return false;
         }
-        nc_kernel_loaded_fixups(&c->kernel);
+        nc_kernel_loaded_fixups(&c->kernel, c->xbe.info.title_id);
         nc_mods_after_load(&c->kernel, c->kernel.image_path);
         g_loaded = true;
     }

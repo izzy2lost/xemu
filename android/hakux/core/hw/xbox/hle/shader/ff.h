@@ -247,9 +247,13 @@ typedef struct HleFfPush {
  * NaN. NGB writes oT0 = 0 to turn far shadow receivers' lookups off (lit);
  * 0/0 left NaN in the shadow filter weights and those receivers black. */
 #define HLE_NVPROJ_GLSL \
-    "vec3 nvproj(vec4 t) {\n" \
+    "vec3 nvproj(vec4 t, float r_limit) {\n" \
     "  float iq = abs(t.w) > 1.0e-30 ? 1.0 / t.w : 3.0e38;\n" \
-    "  return clamp(t.xyz * iq, -1.0e7, 1.0e7);\n" \
+    "  vec3 limit = vec3(1.0e7, 1.0e7, r_limit);\n" \
+    "  return clamp(t.xyz * iq, -limit, limit);\n" \
+    "}\n" \
+    "vec3 nvproj(vec4 t) {\n" \
+    "  return nvproj(t, 1.0e7);\n" \
     "}\n"
 
 /* Screen positions v (D3D screen pixels) to where the NV2A rasterizer puts

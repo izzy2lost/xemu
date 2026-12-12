@@ -187,6 +187,8 @@ struct NcKernel {
     const struct NcDisc *disc;            /* the title's disc */
     const struct NcDiscFile *xbe_file;    /* its default.xbe */
     uint32_t xbe_base;
+    bool pace_reads;                      /* a title that depends on console drive timing (io.c) */
+    bool limit_dvd_streaming;             /* a loader that overruns its completion queue (io.c) */
     uint32_t xbe_size;                    /* SizeOfImage */
     uint32_t game_region;                 /* from the XBE certificate: 1 NA, 2 JP, 4 elsewhere */
     uint32_t kprocess;                    /* the one KPROCESS, every thread's ApcState.Process */
@@ -387,7 +389,7 @@ void nc_kernel_title_fixups(NcKernel *k, const struct HleXbeInfo *xbe);
  * as XeLoadSection loads one */
 void nc_kernel_section_fixups(NcKernel *k, uint32_t va, uint32_t len, const char *name);
 /* ... and over the sections a savestate's load brought (saved before a fixup) */
-void nc_kernel_loaded_fixups(NcKernel *k);
+void nc_kernel_loaded_fixups(NcKernel *k, uint32_t title_id);
 
 /* ex.c: the console's video settings, as the dashboard keeps them: the
  * EEPROM's video flags (XC_VIDEO_FLAGS: NC_VIDEO_*) and the AV pack the

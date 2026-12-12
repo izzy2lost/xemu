@@ -9,6 +9,7 @@
 #include "hw/xbox/hle/mem/barrier.h"
 #include "hw/xbox/hle/mem/guestmem.h"
 #include "hw/xbox/hle/pb/pbres.h"
+#include "hw/xbox/hle/pb/fable_fog.h"
 #include "hw/xbox/hle/tex/xdk_res.h"
 #include "hw/xbox/hle/tex/xg_swizzle.h"
 #include "hw/xbox/hle/vk/back.h"
@@ -303,6 +304,16 @@ static bool tex_define(uint32_t id, const uint32_t h5[5], const HleResDesc *dp,
     const HleFmtInfo *ofi = p8 || dxtv || dxtc ? hle_fmt_info(HLE_XFMT_A8R8G8B8) : fi;
     uint32_t faces = d.kind == HLE_RK_CUBE ? 6 : 1, levels = MAX(ri.levels, 1u), total = 0;
     uint32_t depth = vol ? MAX(d.d, 1u) : 1;
+    uint32_t volume_fmt = d.fmt;
+    if (pb_fable_fog_dxt3(g_hle.title.xbe.title_id, &d, &ri, src)) {
+        volume_fmt = HLE_XFMT_DXT3;
+        depth /= 2;
+        static bool logged;
+        if (!logged) {
+            logged = true;
+            hle_log("hakuX-hle-front", "Fable fog texture %u: using opaque DXT3 at depth %u", id, depth);
+        }
+    }
     for (uint32_t l = 0; l < levels; l++) {
         uint32_t row;
         total += level_bytes(ofi, MAX(d.w >> l, 1u), MAX(d.h >> l, 1u), &row) *
@@ -328,7 +339,7 @@ static bool tex_define(uint32_t id, const uint32_t h5[5], const HleResDesc *dp,
             HleXgRect img = { bo, bo, w, h };
             if (vol) {
                 if (dxtv) {
-                    dxt_volume(d.fmt, s, w, h, dd, (uint32_t *)(dst + pos));
+                    dxt_volume(volume_fmt, s, w, h, dd, (uint32_t *)(dst + pos));
                 } else if (p8) {
                     g_autofree uint8_t *idx = g_malloc((size_t)w * h * dd);
                     hle_xg_unswizzle_box(s, w, h, dd, NULL, idx, w, w * h, 0, 0, 0, 1);

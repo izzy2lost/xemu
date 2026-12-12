@@ -242,20 +242,24 @@ static void shadow_sample(Buf *b, const HlePshKey *k, unsigned s, bool project3d
         return;
     }
     const char *r = project3d ? "clamp(pq.z, 0.0, m)" : "0.0";
+    /* A D24 receiver compares in the full 24-bit range: the 1e7 limit made
+     * the far part of Splinter Cell's projected shadows always lit
+     * (BoxForever 3.1.4). */
     put(b, "  vec4 t%u;\n  { uint ti = pc.tex[%u] & 0xFFFFu, si = pc.tex[%u] >> 16;\n"
-           "    vec3 pq = nvproj(vTex%u);\n"
+           "    float m = %s;\n"
+           "    vec3 pq = nvproj(vTex%u, m);\n"
            "    vec2 uv = pq.xy;\n"
            "    vec2 sz = vec2(textureSize(sampler2D(uTex2D[nonuniformEXT(ti)], uSmp[0]), 0));\n"
            "    if ((pc.flags & (1u << %uu)) != 0u)\n"
            /* a scaled surface's texel coordinates: sz / the resolution scale */
            "      uv /= sz / ((pc.flags & (256u << %uu)) != 0u ? float(pc.flags >> 24) : 1.0);\n"
-           "    float m = %s, r = %s;\n"
+           "    float r = %s;\n"
            "    vec4 d = textureGather(sampler2D(uTex2D[nonuniformEXT(ti)], "
            "uSmp[nonuniformEXT(si)]), uv) * m;\n"
            "    vec4 p = vec4(%s(d, vec4(r)));\n"
            "    vec2 f = fract(uv * sz - 0.5);\n"
            "    t%u = vec4(mix(mix(p.w, p.z, f.x), mix(p.x, p.y, f.x), f.y));\n",
-        s, s, s, s, s, s, k_max[fmt], r, k_op[func], s);
+        s, s, s, k_max[fmt], s, s, s, r, k_op[func], s);
     if (k->debug == 17) {               /* debug view 17: stored depth, r, result */
         put(b, "    shdbg = vec4(d.x / m, r / m, t%u.x, 1.0);\n", s);
     }

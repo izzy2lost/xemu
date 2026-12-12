@@ -402,7 +402,28 @@ bool nc_disc_find(const NcDisc *d, const char *path, NcDiscFile *out)
             return true;
         }
     }
-    return disc_find(d, path, out);
+    if (disc_find(d, path, out)) {
+        return true;
+    }
+    /* From BoxForever 3.1.2: Midnight Club 3 DUB Edition Remix asks for a
+     * 43-byte name. Images rebuilt from FATX can hold either of its 42-byte
+     * spellings (the tournament screen failed to load). */
+    static const char requested[] = "flash\\loadscreen_career_tournament_detmuscle.xbck";
+    char normalized[256];
+    norm_path(path, normalized, sizeof(normalized));
+    if (strcmp(normalized, requested) != 0) {
+        return false;
+    }
+    NcDiscFile first, second;
+    const bool cut_tail = disc_find(d, "flash\\loadscreen_career_tournament_detmuscle.xbc", &first) &&
+                          !(first.attr & 0x10);
+    const bool cut_stem = disc_find(d, "flash\\loadscreen_career_tournament_detmuscl.xbck", &second) &&
+                          !(second.attr & 0x10);
+    if (cut_tail == cut_stem) {
+        return false;
+    }
+    *out = cut_tail ? first : second;
+    return true;
 }
 
 bool nc_disc_overlay_patch(NcDisc *d, const char *path, uint64_t off, const uint8_t *bytes, uint32_t len)

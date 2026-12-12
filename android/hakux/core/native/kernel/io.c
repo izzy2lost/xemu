@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <time.h>
 #include <unistd.h>
 
 #define STATUS_NO_MORE_FILES          0x80000006u
@@ -617,6 +618,28 @@ static void complete(NcKernel *k, const uint32_t *a)
  * reported dirty when the read completes (nc_vm_dma). */
 #define DISC_JOBS 64
 
+/* From BoxForever 3.2.1: a few titles depend on the console drive's timing.
+ * The reader thread holds the read's completion for at least this long even
+ * when the host has the file cached; the game's threads run meanwhile.
+ * pace_reads: The Sands of Time (about 1 MiB more RAM in the first level at
+ * host speed), Morrowind and its GOTY edition (exterior cell loads).
+ * limit_dvd_streaming: True Crime: New York City overwrites undrained
+ * ReadFileEx completions when a burst arrives at host speed. */
+static uint64_t paced_read_ns(const NcKernel *k, const NcFile *nf, uint32_t len)
+{
+    if (nf->kind == F_DISC && k->limit_dvd_streaming) {
+        const uint64_t transfer_ns = (uint64_t)len * 1000000 / 6000;     /* 6 MB/s */
+        const uint64_t minimum_ns = 10000000;                            /* 100 reads/s */
+        return transfer_ns > minimum_ns ? transfer_ns : minimum_ns;
+    }
+    if (!k->pace_reads) {
+        return 0;
+    }
+    const uint32_t latency_us = nf->kind == F_DISC ? 500 : 200;
+    const uint32_t rate_kbps = nf->kind == F_DISC ? 6900 : 20000;
+    return (uint64_t)latency_us * 1000 + (uint64_t)len * 1000000 / rate_kbps;
+}
+
 typedef struct DiscJob {
     const NcDisc *disc;
     NcDiscFile file;
@@ -634,6 +657,7 @@ typedef struct DiscJob {
     uint32_t thread_id;      /* its id then: the slot may hold another thread by the end */
     bool sync;               /* a synchronous handle's: the thread waits for it (nc_ke_block) */
     bool ok;
+    uint64_t transfer_ns;    /* console drive timing: the read completes no sooner (paced_read_ns) */
     int err;
     char path[64]; /* for the log */
 } DiscJob;
@@ -660,6 +684,7 @@ static void *reader_thread(void *arg)
         g_reader.head = (g_reader.head + 1) % DISC_JOBS;
         g_reader.n--;
         pthread_mutex_unlock(&g_reader.mu);
+        const uint64_t due = j.transfer_ns ? nc_irq_now_ns() + j.transfer_ns : 0;
         if (j.gpu && nc_vm_dma.wait) {
             nc_vm_dma.wait(j.gpu);
         }
@@ -673,6 +698,11 @@ static void *reader_thread(void *arg)
             o += g->len;
         }
         j.err = j.ok ? 0 : errno;
+        if (j.ok && due) {
+            const struct timespec deadline = {due / 1000000000u, due % 1000000000u};
+            while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, NULL) == EINTR) {
+            }
+        }
         pthread_mutex_lock(&g_reader.mu);
         g_reader.done[g_reader.ndone++] = j;
         pthread_mutex_unlock(&g_reader.mu);
@@ -699,7 +729,8 @@ static void pin_buffer(NcKernel *k, uint32_t va, uint32_t n, int lock)
 /* Queues a read of n bytes at off into the buffer a[5] (resident and
  * writable); false when it must happen in place. sync: the calling thread
  * waits for it, every other one runs on. */
-static bool disc_read_later(NcKernel *k, const NcFile *nf, const uint32_t *a, uint64_t off, uint32_t n, bool sync)
+static bool disc_read_later(NcKernel *k, const NcFile *nf, const uint32_t *a, uint64_t off, uint32_t n, bool sync,
+                            uint64_t transfer_ns)
 {
     static int in_place = -1; /* NC_DISC_SYNC: every disc read in place, as before */
     if (in_place < 0) {
@@ -723,7 +754,7 @@ static bool disc_read_later(NcKernel *k, const NcFile *nf, const uint32_t *a, ui
     }
     DiscJob j = {.disc = k->disc, .file = nf->disc, .fd = -1, .off = off, .va = a[5], .n = n, .iosb = a[4],
                  .event = event, .apc = a[2], .apc_ctx = a[3], .thread = k->current,
-                 .thread_id = k->current ? k->current->id : 0, .sync = sync};
+                 .thread_id = k->current ? k->current->id : 0, .sync = sync, .transfer_ns = transfer_ns};
     snprintf(j.path, sizeof(j.path), "%s", nf->path);
     j.seg = malloc(sizeof(*j.seg) * ((n + NC_PAGE - 1) / NC_PAGE + 1));
     if (!j.seg) {
@@ -1282,6 +1313,49 @@ static bool can_block(const NcKernel *k)
            !k->redirected && *(const uint8_t *)nc_vm_host(k->vm, k->kpcr_va + 0x24) == 0;
 }
 
+/* A read done on the guest's thread goes through the RAM view, as the queued
+ * reader's does, not the guest mapping: the renderer can protect that mapping
+ * again after nc_vm_will_write opened it, and pread into it then fails with
+ * EFAULT (Splinter Cell: Pandora Tomorrow, from BoxForever 3.1.7). The write
+ * is reported as a device's (nc_vm_dma.wrote), so the trackers still see it. */
+static bool read_file_in_place(NcKernel *k, const NcFile *nf, uint64_t off, uint32_t va, uint32_t len)
+{
+    const NcVm *vm = k->vm;
+    if ((uint64_t)va + len > UINT32_MAX + 1ull) {
+        errno = EFAULT;
+        return false;
+    }
+    while (len) {
+        const uint32_t pa = nc_vm_phys(vm, va);
+        if (pa == UINT32_MAX || pa >= vm->ram_size) {
+            errno = EFAULT;
+            return false;
+        }
+        const uint32_t room = NC_PAGE - (va & (NC_PAGE - 1));
+        uint32_t chunk = len < room ? len : room;
+        while (chunk < len && (uint64_t)pa + chunk < vm->ram_size && nc_vm_phys(vm, va + chunk) == pa + chunk) {
+            chunk += len - chunk < NC_PAGE ? len - chunk : NC_PAGE;
+        }
+        nc_vm_will_write(va, chunk);
+        void *dest = vm->phys + pa;
+        errno = 0;
+        const bool ok = nf->kind == F_DISC ? nc_disc_read(k->disc, &nf->disc, off, dest, chunk)
+                                           : pread(nf->fd, dest, chunk, (off_t)off) == (ssize_t)chunk;
+        const int error = errno;
+        if (nc_vm_dma.wrote) {
+            nc_vm_dma.wrote(pa, chunk); /* even a short read may have changed RAM */
+        }
+        if (!ok) {
+            errno = error ? error : EIO;
+            return false;
+        }
+        off += chunk;
+        va += chunk;
+        len -= chunk;
+    }
+    return true;
+}
+
 static uint64_t NtReadFile(NcKernel *k, NcFrame *f, const uint32_t *a)
 {
     NcFile *nf = file_of(k, a[0]);
@@ -1328,7 +1402,8 @@ static uint64_t NtReadFile(NcKernel *k, NcFrame *f, const uint32_t *a)
         }
     }
     const uint64_t size = file_size(nf);
-    const bool async = nf->async && !disc_cached(nf, off, a[6]);
+    const bool cached = disc_cached(nf, off, a[6]);
+    const bool async = nf->async && !cached;
     uint32_t st = NC_STATUS_SUCCESS, n = 0;
     if (!a[6]) {
         /* Zero bytes succeed, past the end too, as the file systems check
@@ -1341,9 +1416,10 @@ static uint64_t NtReadFile(NcKernel *k, NcFrame *f, const uint32_t *a)
         if (!nc_kernel_resident(k, a[5], n, true)) {
             return 0;
         }
-        const bool later = async || (n >= SYNC_LATER_MIN && can_block(k));
+        const uint64_t transfer_ns = cached ? 0 : paced_read_ns(k, nf, n);
+        const bool later = async || ((transfer_ns || n >= SYNC_LATER_MIN) && can_block(k));
         if ((nf->kind == F_DISC || (nf->kind == F_HOST && nf->fd >= 0)) && later &&
-            disc_read_later(k, nf, a, off, n, !async)) {
+            disc_read_later(k, nf, a, off, n, !async, transfer_ns)) {
             io_moved(k, nf, a[7], off + n);
             if (g_trace_io) {
                 nc_log("hakuX-native-io", "read %s +%llx %u into %08x %s%s%s", nf->path, (unsigned long long)off,
@@ -1354,9 +1430,7 @@ static uint64_t NtReadFile(NcKernel *k, NcFrame *f, const uint32_t *a)
             }
             return STATUS_PENDING;
         }
-        nc_vm_will_write(a[5], n); /* pread into a protected page fails rather than faults */
-        bool ok = nf->kind == F_DISC ? nc_disc_read(k->disc, &nf->disc, off, nc_vm_host(k->vm, a[5]), n)
-                                     : pread(nf->fd, nc_vm_host(k->vm, a[5]), n, (off_t)off) == (ssize_t)n;
+        const bool ok = read_file_in_place(k, nf, off, a[5], n);
         if (!ok) {
             nc_log("hakuX-native-io", "read %s +%llx (%u) into %08x failed: %s", nf->path, (unsigned long long)off, n,
                    a[5], strerror(errno));

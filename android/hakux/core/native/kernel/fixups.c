@@ -84,6 +84,103 @@ static bool section_mapped(const NcVm *vm, uint32_t va, uint32_t len)
     return true;
 }
 
+/* From BoxForever 3.1.7. In these two Akella (Russian) XBEs of Prince of
+ * Persia: Warrior Within and The Two Thrones, the Bink hook in the headers
+ * was moved forward by one XBE section header (0x38 bytes). Its incoming
+ * jump still lands at the old location, and its call and two exits still use
+ * the old origin. Repair the displacements together, only for the matching
+ * executable: the game didn't start. */
+static void akella_bink_fixup(NcKernel *k, uint32_t title_id)
+{
+    static const struct {
+        uint32_t title;
+        uint32_t site[4], target[4];
+    } releases[] = {
+        {0x5553003Bu, {0x31D36, 0x11097, 0x110B1, 0x110BF},
+                      {0x11040, 0xD6128, 0x31F3C, 0x31D74}},
+        {0x55530058u, {0x1F374, 0x110D8, 0x110F3, 0x11102},
+                      {0x11024, 0xD8578, 0x1F577, 0x1F3B2}},
+    };
+    static const uint8_t old_entry[] = {0x4B, 0x05, 0x47, 0x13, 0x03, 0x03, 0x49, 0x13};
+    static const uint8_t moved_entry[] = {0x50, 0x51, 0x52};
+    const uint32_t shift = 0x38;
+
+    for (unsigned r = 0; r < sizeof(releases) / sizeof(*releases); r++) {
+        if (releases[r].title != title_id) {
+            continue;
+        }
+        const uint32_t entry = releases[r].target[0];
+        if (!section_mapped(k->vm, entry, shift + sizeof(moved_entry)) ||
+            memcmp(nc_vm_host(k->vm, entry), old_entry, sizeof(old_entry)) ||
+            memcmp(nc_vm_host(k->vm, entry + shift), moved_entry, sizeof(moved_entry))) {
+            return;
+        }
+        for (unsigned i = 0; i < 4; i++) {
+            const uint32_t va = releases[r].site[i];
+            if (!section_mapped(k->vm, va, 5)) {
+                return;
+            }
+            const uint8_t *site = nc_vm_host(k->vm, va);
+            uint32_t rel;
+            memcpy(&rel, site + 1, 4);
+            if (site[0] != (i == 1 ? 0xE8 : 0xE9) || rel != releases[r].target[i] - (va + 5)) {
+                return;
+            }
+        }
+        for (unsigned i = 0; i < 4; i++) {
+            const uint32_t va = releases[r].site[i];
+            const uint32_t target = i == 0 ? entry + shift : releases[r].target[i] - shift;
+            const uint32_t rel = target - (va + 5);
+            memcpy((uint8_t *)nc_vm_host(k->vm, va) + 1, &rel, 4);
+            if (k->cpu) {
+                nc_cpu_invalidate(k->cpu, va, 5);
+            }
+        }
+        nc_log("hakuX-native", "fixups: repaired Akella's relocated Bink hook for %08x", title_id);
+        return;
+    }
+}
+
+/* From BoxForever 3.2.0. Project Gotham Racing's DirectSound idle interrupt
+ * can outlive its voice handle during race teardown; the callback then has a
+ * null table slot to process (a crash leaving a race). Verify the USA XBE's
+ * lookup and first dereference before guarding it. */
+static void pgr_idle_voice_fixup(NcKernel *k, uint32_t title_id)
+{
+    const uint32_t lookup = 0x000fd0ffu, site = lookup + 8;
+    static const uint8_t expected[] = {
+        0x8b, 0x84, 0x91, 0xcc, 0x01, 0x00, 0x00, /* mov eax,[ecx+edx*4+1cch] */
+        0x56,                                     /* push esi */
+        0x8b, 0xb0, 0xe0, 0x00, 0x00, 0x00,       /* mov esi,[eax+0e0h] */
+    };
+    if (title_id != 0x4d530003u || !section_mapped(k->vm, lookup, sizeof(expected)) ||
+        memcmp(nc_vm_host(k->vm, lookup), expected, sizeof(expected)) != 0) {
+        return;
+    }
+    uint8_t code[] = {
+        0x9c, 0x85, 0xc0, 0x74, 0x0c,       /* pushfd; test eax,eax; jz orphan */
+        0x9d,                               /* popfd */
+        0x8b, 0xb0, 0xe0, 0x00, 0x00, 0x00, /* original load */
+        0xe9, 0x00, 0x00, 0x00, 0x00,       /* jump past the original load */
+        0x9d, 0x5e, 0xc2, 0x04, 0x00,       /* orphan: popfd; pop esi; ret 4 */
+    };
+    const uint32_t stub = nc_kernel_code_alloc(k, sizeof(code));
+    if (!stub) {
+        return;
+    }
+    const uint32_t back = site + 6 - (stub + 17);
+    memcpy(code + 13, &back, sizeof(back));
+    memcpy(nc_vm_host(k->vm, stub), code, sizeof(code));
+    uint8_t jump[] = {0xe9, 0x00, 0x00, 0x00, 0x00, 0x90};
+    const uint32_t out = stub - (site + 5);
+    memcpy(jump + 1, &out, sizeof(out));
+    memcpy(nc_vm_host(k->vm, site), jump, sizeof(jump));
+    if (k->cpu) {
+        nc_cpu_invalidate(k->cpu, site, sizeof(jump));
+    }
+    nc_log("hakuX-native", "fixups: ignore orphan DirectSound idle callbacks for %08x", title_id);
+}
+
 /* D3D's SetTimerCallback, the time check (XDK 5849; FFNY 0x216428):
  *     rdtsc ; mov edi, eax ; add edi, 0x28 ; mov ecx, edx ; adc ecx, esi
  *     mov esi, [esp+0x18] ; cmp esi, ecx ; mov ecx, [esp+0x14]
@@ -141,6 +238,8 @@ static void late_timer_fixups(NcKernel *k, const HleXbeInfo *xbe)
 void nc_kernel_title_fixups(NcKernel *k, const HleXbeInfo *xbe)
 {
     late_timer_fixups(k, xbe);
+    akella_bink_fixup(k, xbe->title_id);
+    pgr_idle_voice_fixup(k, xbe->title_id);
     for (unsigned i = 0; i < xbe->nsections; i++) {
         const HleXbeSection *s = &xbe->sections[i];
         if (s->vsize && section_mapped(k->vm, s->va, s->vsize)) {
@@ -327,8 +426,10 @@ void nc_kernel_section_fixups(NcKernel *k, uint32_t va, uint32_t len, const char
 
 /* After a savestate's load: the sections loaded then, as the run that saved
  * them had them (a build before a fixup, unpatched). */
-void nc_kernel_loaded_fixups(NcKernel *k)
+void nc_kernel_loaded_fixups(NcKernel *k, uint32_t title_id)
 {
+    akella_bink_fixup(k, title_id);
+    pgr_idle_voice_fixup(k, title_id);
     const uint32_t base = k->xbe_base;
     const uint32_t nsec = nc_vm_rd32(k->vm, base + 0x11C), secs = nc_vm_rd32(k->vm, base + 0x120);
     for (uint32_t i = 0; i < nsec && i < 256; i++) {

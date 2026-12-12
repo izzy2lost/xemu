@@ -29,6 +29,8 @@
 #define USER_HI   0x7FFE0000u
 #define VA_GRAIN  0x10000u
 #define MAX_REGIONS 4096
+/* Leave the last MiB below the 16 MiB boundary for bounded allocations. */
+#define PGR_LOW_COMMIT_LIMIT (15u << 20)
 #define MAX_CONTIG  4096
 
 typedef struct Region {
@@ -222,7 +224,16 @@ static bool commit(NcKernel *k, uint32_t va, uint32_t size, bool zero)
         }
         /* Largest contiguous physical piece we can get for this run. */
         uint32_t piece = run, pa = UINT32_MAX;
-        while (piece >= NC_PAGE && (pa = nc_vm_alloc_phys(k->vm, piece, 0, k->vm->ram_size)) == UINT32_MAX) {
+        while (piece >= NC_PAGE) {
+            if (k->vm->prefer_low_commits) {
+                pa = nc_vm_alloc_phys_ex(k->vm, piece, 0, PGR_LOW_COMMIT_LIMIT, NC_PAGE, false);
+            }
+            if (pa == UINT32_MAX) {
+                pa = nc_vm_alloc_phys(k->vm, piece, 0, k->vm->ram_size);
+            }
+            if (pa != UINT32_MAX) {
+                break;
+            }
             piece = piece > NC_PAGE ? nc_align_up(piece / 2, NC_PAGE) : 0;
         }
         if (pa == UINT32_MAX || !nc_vm_map(k->vm, p, pa, piece)) {

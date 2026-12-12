@@ -273,6 +273,8 @@ void hle_va_store(uint32_t va, uint32_t len)
 static struct {
     uint32_t page, n;
 } g_dtop[16];
+
+bool g_nc_wp_all_views;
 static uint32_t g_dfaults;
 
 unsigned nc_hle_dirty_top(uint32_t *pages, uint32_t *counts, unsigned max)
@@ -350,7 +352,7 @@ bool nc_hle_dirty_fault(const siginfo_t *info)
     if (all_views < 0) {
         all_views = getenv("NC_WP_ALL_VIEWS") != NULL;
     }
-    if (all_views) {
+    if (all_views || g_nc_wp_all_views) {
         first_write(pa, 4);
         return true;
     }

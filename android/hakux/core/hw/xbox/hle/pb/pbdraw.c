@@ -159,7 +159,7 @@ static struct {
      * from the depth image (HLE_OP_ZREAD) at each use, or the CPU's bytes
      * when it wrote the memory since (zread) */
     struct {
-        uint32_t id, src, pa, w, h, xfmt;
+        uint32_t id, src, pa, w, h, pitch, xfmt;
         uint64_t edge_hash[2];          /* the memory's bytes on its first and last page */
     } zr[MAX_ZREADS];
     uint64_t zr_uploads;                /* CPU-written zread memory uploaded (debug) */
@@ -438,6 +438,14 @@ static bool mode_size(uint32_t cur, uint32_t *w, uint32_t *h, uint32_t *seq, boo
     *field = false;
     const HleFmtInfo *fi = pitch ? hle_fmt_info(xfmt) : NULL;
     const uint32_t bytes = fi && !(fi->flags & (HLE_FI_DEPTH | HLE_FI_DXT)) ? fi->bpp / 8 : 0;
+    /* Arctic Thunder draws 640 pixels per row in its RGB565 scanout with
+     * 1536-byte rows (720's tile pitch): a black bar on the right. Keep the
+     * guest pitch and use the active display width (BoxForever 3.1.9). */
+    if (g_hle.title.xbe.title_id == 0x4D570002u && xfmt == HLE_XFMT_LIN_R5G6B5 && pitch == 1536) {
+        *w = 640;
+        *h = sd_height(cur, hz);
+        return true;
+    }
     for (unsigned f = 0; f < 2; f++) {
         const uint32_t p = pitch << f;
         for (unsigned i = 0; bytes && i < ARRAY_SIZE(k_w); i++) {
@@ -866,6 +874,16 @@ static bool rt_cpu_sync(uint32_t id)
 
 #define WRITEBACK_MAX 16384u                /* bytes: a small target goes back to memory */
 
+/* The Sims can release a small render target before binding the next one;
+ * the deferred readback then overwrote the game's reused heap memory (a hang
+ * loading a house, a corrupt Create-a-Sim mirror). Texture sampling still
+ * uses the rendered image (BoxForever 3.1.3). */
+static bool sims_offscreen_target(const HleSurfDesc *d)
+{
+    return g_hle.title.xbe.title_id == 0x4541002Fu &&
+           (uint64_t)d->pitch * d->h <= WRITEBACK_MAX;
+}
+
 /* A small linear colour target the frame moves off goes back into guest
  * memory with the next submission (the NV2A renders into memory, and a
  * title may read a target's texels without a lock once its fence passes):
@@ -890,7 +908,7 @@ static void writeback(uint32_t id)
     const HleSurfDesc *d = id ? object_desc(id) : NULL;
     const HleFmtInfo *fi = d ? hle_fmt_info(d->xfmt) : NULL;
     const PbObj *o = d ? obj_of(id) : NULL;
-    if (!fi || !d->pitch || (fi->flags & (HLE_FI_DEPTH | HLE_FI_DXT)) ||
+    if (!fi || !d->pitch || (fi->flags & (HLE_FI_DEPTH | HLE_FI_DXT)) || sims_offscreen_target(d) ||
         ((uint64_t)d->pitch * d->h > WRITEBACK_MAX && !(cpu_wb && o && o->cpu_used))) {
         return;
     }
@@ -932,7 +950,11 @@ static void zwrite_from_colour(uint32_t ds)
     for (unsigned i = 0; i < g_pd.nobjs; i++) {
         const PbObj *o = &g_pd.objs[i];
         const HleFmtInfo *oi = o->d.pa == d->pa && o->id != ds && !o->cube ? hle_fmt_info(o->d.xfmt) : NULL;
-        if (oi && !(oi->flags & HLE_FI_DEPTH) && oi->bpp == 32 && o->d.w == d->w && o->d.h == d->h) {
+        /* Psychonauts views the first 576 rows of a 640-row colour target
+         * as depth to occlude its glow sources before blurring their colour
+         * (BoxForever 2.1.0): the same pitch and at least the depth's rows. */
+        if (oi && !(oi->flags & HLE_FI_DEPTH) && oi->bpp == 32 && o->d.w == d->w &&
+            o->d.pitch == d->pitch && o->d.h >= d->h) {
             HleCmdZWrite *z = begin(HLE_OP_ZWRITE, sizeof(*z));
             z->dst = ds;
             z->src = o->id;
@@ -1291,6 +1313,19 @@ static void shown_part(const PbObj *o, uint32_t ax, uint32_t ay, uint32_t *w, ui
  * the display (D3D's vblank handler shows it there too). */
 static void swap(void)
 {
+    if (g_hle.title.xbe.title_id == 0x4c410013u) { /* Republic Commando */
+        /* During startup this title can queue thousands of flips a second;
+         * their timeline values hold back the retirement of later upload
+         * allocations (a long delay before the title screen). Keep the GPU
+         * queue within the pending flip capacity (BoxForever 3.1.7). */
+        const uint64_t queued = hle_fe_last_value();
+        const uint64_t completed = hle_tl_completed();
+        const uint64_t capacity = ARRAY_SIZE(g_pd.pend);
+        if (queued > completed && queued - completed >= capacity) {
+            hle_fe_commit();
+            hle_tl_wait(queued - capacity + 1);
+        }
+    }
     sync_rt();
     if (!g_pd.rt) {
         return;
@@ -2402,10 +2437,16 @@ static void tex_evict(void)
  * L16, the words' upper halves its depth's top 16 bits, into the alpha its
  * sky dome blends in by (DST_ALPHA); read from memory the GPU never wrote,
  * the alpha stayed 0 and the sky was the clear colour. */
-static uint32_t zread(uint32_t pa, uint32_t w, uint32_t h, const uint8_t map[4], uint32_t xfmt)
+static uint32_t zread(uint32_t pa, uint32_t w, uint32_t h, uint32_t pitch, const uint8_t map[4], uint32_t xfmt)
 {
     const bool halves = map[0] == HLE_ZREAD_HALVES;
-    const uint32_t bpp = halves ? 2 : 4;
+    /* the texture's own row pitch: Max Payne 2's widescreen videos use
+     * padded rows in this memory (stripes; BoxForever 3.1.1) */
+    const uint32_t row_bytes = w * (halves ? 2u : 4u);
+    pitch = MAX(pitch, row_bytes);
+    if (!w || !h || (uint64_t)pa + (uint64_t)pitch * h > hle_ram_size()) {
+        return 0;
+    }
     const PbObj *src = NULL;
     for (unsigned i = 0; i < g_pd.nobjs; i++) {
         const PbObj *o = &g_pd.objs[i];
@@ -2440,7 +2481,7 @@ static uint32_t zread(uint32_t pa, uint32_t w, uint32_t h, const uint8_t map[4],
     }
     unsigned i = 0;
     while (i < g_pd.nzr && !(g_pd.zr[i].pa == pa && g_pd.zr[i].w == w && g_pd.zr[i].h == h &&
-                             g_pd.zr[i].xfmt == xfmt)) {
+                             g_pd.zr[i].pitch == pitch && g_pd.zr[i].xfmt == xfmt)) {
         i++;
     }
     const bool fresh = i == g_pd.nzr;
@@ -2458,11 +2499,12 @@ static uint32_t zread(uint32_t pa, uint32_t w, uint32_t h, const uint8_t map[4],
         g_pd.zr[i].pa = pa;
         g_pd.zr[i].w = w;
         g_pd.zr[i].h = h;
+        g_pd.zr[i].pitch = pitch;
         g_pd.zr[i].xfmt = xfmt;
         HleCmdObj *c = begin(HLE_OP_OBJ_CREATE, sizeof(*c));
         memset(c, 0, sizeof(*c));
         c->s = (HleSurfDesc){ .id = g_pd.zr[i].id, .xfmt = halves ? xfmt : HLE_XFMT_LIN_A8R8G8B8,
-                              .w = w, .h = h, .pa = pa, .pitch = w * bpp, .levels = 1, .faces = 1 };
+                              .w = w, .h = h, .pa = pa, .pitch = pitch, .levels = 1, .faces = 1 };
         hle_fe_commit();
         hle_log("hakuX-hle-pb", "texture %08x (%ux%u) reads depth target %u", pa, w, h, src->id);
     }
@@ -2473,11 +2515,11 @@ static uint32_t zread(uint32_t pa, uint32_t w, uint32_t h, const uint8_t map[4],
      * depth buffer's memory, written on the CPU: converted from the cleared
      * depth image instead, they were 0xFFFFFF00, a yellow screen) */
     {
-        const uint32_t len = w * bpp * h;
+        const uint32_t len = pitch * (h - 1) + row_bytes;
         if (fresh ? hle_mem_written(pa, len) : span_written(pa, len, g_pd.zr[i].edge_hash)) {
             const HleRect r = { 0, 0, (int32_t)w, (int32_t)h };
             const int32_t pt[1][2] = { { 0, 0 } };
-            hle_res_upload(g_pd.zr[i].id, pa, w * bpp, 1, &r, pt);
+            hle_res_upload(g_pd.zr[i].id, pa, pitch, 1, &r, pt);
             if (g_pd.zr_uploads++ < 8) {
                 hle_log("hakuX-hle-pb", "texture %08x over depth target %u: the CPU's writes (%ux%u, "
                         "first 8 logged)", pa, src->id, w, h);
@@ -2654,8 +2696,8 @@ static uint32_t texture(unsigned s, bool *unset, bool *lin)
                (MAX(pitch, 64u) / 64 - 1) << HLE_SIZE_PITCH_SHIFT;
         static const uint8_t k_halves[4] = { HLE_ZREAD_HALVES, 0, 0, 0 };
         uint8_t map[4];
-        uint32_t zid = hle_res_zread_map(code, map) ? zread(pa, rect >> 16, rect & 0xFFFF, map, code) :
-                       code == HLE_XFMT_LIN_L16 ? zread(pa, rect >> 16, rect & 0xFFFF, k_halves, code) : 0;
+        uint32_t zid = hle_res_zread_map(code, map) ? zread(pa, rect >> 16, rect & 0xFFFF, pitch, map, code) :
+                       code == HLE_XFMT_LIN_L16 ? zread(pa, rect >> 16, rect & 0xFFFF, pitch, k_halves, code) : 0;
         if (zid) {
             return zid;
         }
@@ -2693,6 +2735,50 @@ static uint32_t texture(unsigned s, bool *unset, bool *lin)
         const HleFmtInfo *oi = o->d.pa == pa && !o->cube ? hle_fmt_info(o->d.xfmt) : NULL;
         if (oi && !!(oi->flags & HLE_FI_DEPTH) == want_depth && (!best || o->bound > best->bound)) {
             best = o;
+        }
+    }
+    /* Tomb Raider: Legend's reflection stage (water) asks for twice the
+     * size of its 320 x 224 linear reflection target; a swizzled 128 x 128
+     * shadow map shares its base and otherwise wins on bind order (flickering
+     * water; BoxForever 3.2.0). Keep the written reflection then. */
+    if (g_hle.title.xbe.title_id == 0x534300FDu && s == 0 && best &&
+        code == HLE_XFMT_LIN_A8R8G8B8 && best->d.xfmt == HLE_XFMT_A8R8G8B8 &&
+        best->d.w == 128 && best->d.h == 128) {
+        const uint32_t rect = R(NV097_SET_TEXTURE_IMAGE_RECT + b);
+        if (rect >> 16 == 640 && (rect & 0xFFFF) == 448 && R(NV097_SET_TEXTURE_CONTROL1 + b) >> 16 == 2560) {
+            for (unsigned i = 0; i < g_pd.nobjs; i++) {
+                PbObj *o = &g_pd.objs[i];
+                if (o->d.pa == pa && o->d.xfmt == code && !o->cube && o->d.w == 320 && o->d.h == 224 &&
+                    o->d.pitch == 1280 && o->written) {
+                    rt_cpu_sync(o->id);
+                    return o->id;
+                }
+            }
+        }
+    }
+    /* Beyond Good & Evil makes linear and swizzled 128 x 128 A8R8G8B8 images
+     * over the same memory; an unwritten swizzled one won on bind order alone
+     * and hid the pixels drawn into the linear one (its photos; BoxForever
+     * 3.1.5). */
+    if (best && !best->written && g_hle.title.xbe.title_id == 0x55530018u &&
+        best->d.xfmt == HLE_XFMT_A8R8G8B8 && code == HLE_XFMT_A8R8G8B8 && !(fmt & HLE_FMT_CUBEMAP) &&
+        best->d.w == 128 && best->d.h == 128) {
+        for (unsigned i = 0; i < g_pd.nobjs; i++) {
+            PbObj *o = &g_pd.objs[i];
+            if (o->d.pa != pa || o->d.xfmt != HLE_XFMT_LIN_A8R8G8B8 || o->cube || !o->written ||
+                obj_superseded(o) || o->d.w != 128 || o->d.h != 128 || o->d.pitch != 128 * 4 ||
+                obj_rows(o, &o->d) < 128) {
+                continue;
+            }
+            uint32_t page = pa & ~4095u;
+            const uint32_t end = pa + 128 * 4 * 128;
+            while (page < end && !edge_dirty(page)) {
+                page += 4096;
+            }
+            if (page < end) {
+                continue;                   /* the CPU wrote it since */
+            }
+            return o->id;
         }
     }
     if (best) {
@@ -3638,6 +3724,24 @@ static void draw_arrays(void)
 /* The draw gathered since SET_BEGIN_END. */
 static void draw(void)
 {
+    /* An empty linear surface clip covers no pixels, but sync_rt() can leave
+     * the previous target and viewport bound. Psychonauts sets a zero-height
+     * clip while compositing its scene, and rasterizing that draw overwrote
+     * the texture it samples (BoxForever 3.1.9). */
+    {
+        const bool swizzled = ((R(NV097_SET_SURFACE_FORMAT) >> 8) & 0xF) == 2;
+        const uint32_t clip_x = R(NV097_SET_SURFACE_CLIP_HORIZONTAL);
+        const uint32_t clip_y = R(NV097_SET_SURFACE_CLIP_VERTICAL);
+        if (!swizzled && (!(clip_x >> 16) || !(clip_y >> 16))) {
+            static unsigned logged;
+            if (logged < 4) {
+                logged++;
+                hle_log("hakuX-hle-pb", "draw clipped by an empty linear surface (clip %08x %08x)",
+                        clip_x, clip_y);
+            }
+            return;
+        }
+    }
     sync_rt();
     if (!g_pd.rt && !g_pd.ds) {
         skip(SK_DRAW_NO_TARGET);

@@ -124,7 +124,7 @@ static void op_expr(Buf *b, const Nv2aVshOperation *o)
 }
 
 /* fogw: set when the program writes oFog */
-static void out_write(Buf *b, const Nv2aVshOutput *o, const char *val, bool *fogw)
+static void out_write(Buf *b, const Nv2aVshOutput *o, const char *val, bool *fogw, bool arl_floor)
 {
     char m[5];
     mask_str(o->writemask, m);
@@ -154,8 +154,10 @@ static void out_write(Buf *b, const Nv2aVshOutput *o, const char *val, bool *fog
          * a rounding error below it here where the NV2A lands on it: floored,
          * the vertex took the bone's previous matrix row, and Azurik's model
          * threw a few of its vertices into the ground. A bias far above fp32's
-         * error at these magnitudes, far below an intended fraction's. */
-        put(b, "    A0 = int(floor(%s.x + 1.0 / 1024.0));\n", val);
+         * error at these magnitudes, far below an intended fraction's.
+         * Midtown Madness 3's Paris geometry needs the unmodified fraction
+         * just below 59 instead (xemu issue #2362; BoxForever 3.1.5). */
+        put(b, "    A0 = int(floor(%s.x%s));\n", val, arl_floor ? "" : " + 1.0 / 1024.0");
         break;
     default:                            /* CONTEXT writes: state programs only */
         break;
@@ -287,10 +289,10 @@ size_t hle_vsh_glsl(const uint32_t *tokens, unsigned nslots, const HleVshKey *k,
             put(&b, ";\n");
         }
         for (unsigned o = 0; mac && o < 2; o++) {
-            out_write(&b, &st.mac.outputs[o], "m", &fogw);
+            out_write(&b, &st.mac.outputs[o], "m", &fogw, k->arl_floor);
         }
         for (unsigned o = 0; ilu && o < 2; o++) {
-            out_write(&b, &st.ilu.outputs[o], "i", &fogw);
+            out_write(&b, &st.ilu.outputs[o], "i", &fogw, k->arl_floor);
         }
         put(&b, "  }\n");
     }
