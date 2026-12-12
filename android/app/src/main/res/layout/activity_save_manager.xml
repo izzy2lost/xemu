@@ -79,6 +79,14 @@
           android:text="@string/save_manager_export_all" />
       </LinearLayout>
 
+      <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_save_manager_cloud"
+        style="@style/Widget.Xemu.Button.Outlined.Pill"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="@string/cloud_saves_button" />
+
       <com.google.android.material.progressindicator.LinearProgressIndicator
         android:id="@+id/progress_save_manager_busy"
         android:layout_width="match_parent"

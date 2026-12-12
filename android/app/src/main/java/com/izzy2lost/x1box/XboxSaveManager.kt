@@ -525,6 +525,34 @@ internal object XboxSaveManager {
     }
   }
 
+  /**
+   * One game's saves (UDATA/<titleId>) copied into [dest] (emptied first); false, and
+   * [dest] left empty, when the game has none (cloud saves, CloudSaves).
+   */
+  @Throws(IOException::class)
+  fun exportTitleSaves(drive: File, titleId: String, dest: File): Boolean {
+    dest.deleteRecursively()
+    openVolume(drive, writable = false).use { volume ->
+      val dir = "$UDATA/$titleId"
+      val entries = volume.list(dir) ?: return false
+      if (entries.isEmpty()) return false
+      volume.export(dir, dest)
+      return true
+    }
+  }
+
+  /** One game's saves replaced by [source]'s files (a cloud copy, CloudSaves). */
+  @Throws(IOException::class)
+  fun replaceTitleSaves(drive: File, titleId: String, source: File) {
+    openVolume(drive, writable = true).use { volume ->
+      val dir = "$UDATA/$titleId"
+      if (volume.list(dir) != null) {
+        volume.remove(dir)
+      }
+      volume.import(source, dir)
+    }
+  }
+
   private fun openVolume(drive: File, writable: Boolean): Volume = when {
     drive.isFile -> FatxVolume(drive, writable)
     drive.isDirectory -> FolderVolume(drive)

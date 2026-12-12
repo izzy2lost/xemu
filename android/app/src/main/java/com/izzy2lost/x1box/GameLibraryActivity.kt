@@ -1,5 +1,8 @@
 package com.izzy2lost.x1box
 
+import com.izzy2lost.x1box.cloud.CloudSaveJob
+import com.izzy2lost.x1box.cloud.CloudSaves
+
 import android.content.res.Configuration
 import android.content.Intent
 import android.graphics.Bitmap
@@ -115,6 +118,8 @@ class GameLibraryActivity : AppCompatActivity() {
     /* From the image's default.xbe: the certificate's name and the title image. */
     val xbeTitle: String? = null,
     val xbeIcon: File? = null,
+    /* the certificate's title id (cloud saves, CloudSaves), 0 when unknown */
+    val titleId: Long = 0,
   )
 
   private data class CoverEntry(
@@ -378,6 +383,8 @@ class GameLibraryActivity : AppCompatActivity() {
       // back from a hakuX run: its saves into the image (the save manager's, xemu's)
       HakuxHddSync.async({ HakuxHddSync.importAfterRun(this) }) {}
     }
+    // back from a game: its saves to the cloud once it has exited (CloudSaveJob waits)
+    CloudSaveJob.schedule(this)
     OrientationLocker(this).enable()
     // the games folder changed in Settings (its Files section)
     if (prefs.getString("gamesFolderUri", null) != gamesFolderUri?.toString()) {
@@ -2129,6 +2136,25 @@ class GameLibraryActivity : AppCompatActivity() {
   }
 
   private fun startGame(game: GameEntry, dvdUri: String?, dvdPath: String?, chihiroDir: File? = null) {
+    // Cloud saves: the cloud's newer saves for this game first, within a few seconds, and
+    // no background sync left writing to the HDD.
+    if (CloudSaves.needsLaunchCheck(this)) {
+      val title = game.titleId.takeIf { it != 0L }?.let(::cloudTitle)
+      if (title != null && CloudSaves.isEnabled(this, title)) {
+        Toast.makeText(this, R.string.cloud_saves_checking, Toast.LENGTH_SHORT).show()
+      }
+      Thread {
+        CloudSaves.beforeLaunch(this, title)
+        runOnUiThread { if (!isFinishing && !isDestroyed) startGameNow(game, dvdUri, dvdPath, chihiroDir) }
+      }.start()
+      return
+    }
+    startGameNow(game, dvdUri, dvdPath, chihiroDir)
+  }
+
+  private fun cloudTitle(id: Long) = String.format(java.util.Locale.ROOT, "%08x", id)
+
+  private fun startGameNow(game: GameEntry, dvdUri: String?, dvdPath: String?, chihiroDir: File?) {
     // MainActivity runs in :xemu, so the disc selection must be flushed before
     // the other process reads SharedPreferences during startup.
     val launchEditor = prefs.edit()
@@ -2305,6 +2331,7 @@ class GameLibraryActivity : AppCompatActivity() {
             discImageFormat = discImageFormat,
             xbeTitle = xbe?.titleName?.ifBlank { null },
             xbeIcon = xbe?.icon,
+            titleId = xbe?.titleId ?: 0,
           )
         )
       }

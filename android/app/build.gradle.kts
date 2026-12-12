@@ -236,6 +236,7 @@ dependencies {
   implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
   implementation("io.coil-kt:coil:2.7.0")
   implementation("com.google.android.material:material:1.12.0")
+  implementation("com.squareup.okhttp3:okhttp:4.12.0")   /* cloud saves over WebDAV (PROPFIND) */
 }
 
 kotlin {
