@@ -138,6 +138,8 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       else -> "stretch"
     }
     args += "tz=${TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000}"
+    /* Settings > Audio: HRTF (3D audio), off unless turned on (per game too) */
+    args += "hrtf=" + if (setting("setting_hrtf")?.toBooleanStrictOrNull() == true) "1" else "0"
     /* Settings > EEPROM: the language and the video flags (480p, 720p,
      * 1080i, widescreen / letterbox, PAL 60), into this run's EEPROM. */
     if (prefs.contains(XboxEepromEditor.PREF_LANGUAGE)) {

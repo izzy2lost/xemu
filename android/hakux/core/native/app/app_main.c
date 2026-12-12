@@ -774,6 +774,12 @@ EXPORT int SDL_main(int argc, char *argv[])
             nc_log("hakuX-app", "console keys: certificate %s, HD %s", have_cert ? "xemu's" : "none",
                    have_hd ? "xemu's" : "this console's");
         }
+        /* hrtf=0|1: the app's HRTF (3D audio) setting, for the APU's 3D voice filters
+         * (read when it starts, dev/apu/apu.c config_init). */
+        if (!strncmp(argv[i], "hrtf=", 5)) {
+            setenv("NC_APU_HRTF", argv[i][5] == '1' ? "1" : "0", 1);
+            nc_log("hakuX-app", "HRTF %s", argv[i][5] == '1' ? "on" : "off");
+        }
         if (!strncmp(argv[i], "lang=", 5)) {
             nc_kernel_set_language(atoi(argv[i] + 5));
             nc_log("hakuX-app", "console language %s", argv[i] + 5);
