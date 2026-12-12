@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET" />
+  <!-- the cloud saves job waits for a network: JobScheduler requires this for that -->
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <!-- cloud saves: the sync job (cloud/CloudSaveJob) is kept across reboots -->
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <!-- System Link hosts keep receiving the "Find" broadcasts over Wi-Fi. -->

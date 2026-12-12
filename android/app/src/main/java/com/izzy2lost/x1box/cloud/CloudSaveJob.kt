@@ -37,14 +37,17 @@ class CloudSaveJob : JobService() {
     fun schedule(context: Context) {
       if (!CloudSaves.isConnected(context) || CloudSaves.enabledTitles(context).isEmpty()) return
       val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
-      scheduler.schedule(
-        JobInfo.Builder(JOB_ID, ComponentName(context, CloudSaveJob::class.java))
-          .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-          .setMinimumLatency(3000)
-          .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
-          .setPersisted(true)
-          .build(),
-      )
+      /* a scheduling problem must never take the library or the save manager down with it */
+      runCatching {
+        scheduler.schedule(
+          JobInfo.Builder(JOB_ID, ComponentName(context, CloudSaveJob::class.java))
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .setMinimumLatency(3000)
+            .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
+            .setPersisted(true)
+            .build(),
+        )
+      }.onFailure { android.util.Log.w("CloudSaveJob", "can't schedule the cloud saves job", it) }
     }
   }
 }
