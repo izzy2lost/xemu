@@ -1330,6 +1330,30 @@ static void cpuid(NcFrame *f)
     nc_frame_set_gpr(f, NC_EDX, d);
 }
 
+/* RDMSR as the Xbox's Pentium III answers what titles read. EBL_CR_POWERON (0x2A)
+ * holds the core clock ratio in bits 25:22, code 4 for the 5.5 x 133 MHz = 733 MHz:
+ * the Insignia Setup Assistant of 2026-11-19 (nxdk) works out the CPU's clock from
+ * it (issue #80). Anything else reads 0 (logged). */
+static void rdmsr(NcKernel *k, NcFrame *f)
+{
+    uint64_t v = 0;
+    const uint32_t msr = nc_frame_gpr(f, NC_ECX);
+    switch (msr) {
+    case 0x2A: /* EBL_CR_POWERON */
+        v = 4u << 22;
+        break;
+    default: {
+        static uint32_t logged;
+        if (logged++ < 16) {
+            nc_log("hakuX-native", "rdmsr %08x: 0", msr);
+        }
+        break;
+    }
+    }
+    nc_frame_set_gpr(f, NC_EAX, (uint32_t)v);
+    nc_frame_set_gpr(f, NC_EDX, (uint32_t)(v >> 32));
+}
+
 /* IN/OUT: E4/E5/E6/E7 imm8, EC/ED/EE/EF DX; a 66 prefix makes the
  * doubleword forms 16-bit. */
 static void port_io(NcFrame *f, const uint8_t *insn, unsigned size, bool out)
@@ -1659,6 +1683,16 @@ static bool sysop(void *opaque, NcFrame *f, enum NcSysOp op, unsigned size)
         break;
     case NC_SYSOP_CPUID:
         cpuid(f);
+        nc_frame_set_eip(f, eip + size);
+        break;
+    case NC_SYSOP_RDMSR:
+        rdmsr(k, f);
+        nc_frame_set_eip(f, eip + size);
+        break;
+    case NC_SYSOP_WRMSR:
+        /* MTRRs, microcode and the like: nothing here depends on them */
+        nc_log("hakuX-native", "wrmsr %08x <- %08x%08x ignored", nc_frame_gpr(f, NC_ECX), nc_frame_gpr(f, NC_EDX),
+               nc_frame_gpr(f, NC_EAX));
         nc_frame_set_eip(f, eip + size);
         break;
     case NC_SYSOP_IN:

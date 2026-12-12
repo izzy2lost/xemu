@@ -2433,6 +2433,81 @@ static uint64_t NtQuerySymbolicLinkObject(NcKernel *k, NcFrame *f, const uint32_
     return NC_STATUS_SUCCESS;
 }
 
+/* -------------------------------------------------- object directories */
+
+/* Only \?? (the DOS devices, its drive letters) is a directory one can open and list:
+ * nxdk's GetLogicalDrives does, which the 2026-11-19 Insignia Setup Assistant calls
+ * (issue #80). Its entries are the \??\ symbolic links, in the link table's order. */
+#define STATUS_NO_MORE_ENTRIES 0x8000001Au
+
+static bool dos_devices_dir(uint32_t root, const char *name)
+{
+    return (root == OB_DOS_DEVICES && !name[0]) || !strcasecmp(name, "\\??") || !strcasecmp(name, "\\??\\");
+}
+
+/* NtOpenDirectoryObject(DirectoryHandle, ObjectAttributes) */
+static uint64_t NtOpenDirectoryObject(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    char name[128];
+    const uint32_t root = nc_vm_rd32(k->vm, a[1]);
+    ansi(k, nc_vm_rd32(k->vm, a[1] + 4), name, sizeof(name));
+    if (!dos_devices_dir(root, name)) {
+        nc_log("hakuX-native-io", "open directory object %s (root %08x): none", name, root);
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    const uint32_t obj = nc_ob_create(k, NC_OB_DIRECTORY, 16);
+    const uint32_t h = obj ? nc_ob_handle(k, obj, NC_OB_DIRECTORY) : 0;
+    if (!h) {
+        return NC_STATUS_INSUFFICIENT_RESOURCES;
+    }
+    nc_vm_wr32(k->vm, a[0], h);
+    return NC_STATUS_SUCCESS;
+}
+
+/* NtQueryDirectoryObject(DirectoryHandle, Buffer, Length, RestartScan, Context, ReturnLength):
+ * one entry a call, an OBJECT_DIRECTORY_INFORMATION (Name: Length, MaximumLength,
+ * Buffer; Type) with the name after it. Context moves past an entry that doesn't
+ * fit too: GetLogicalDrives' buffer holds two characters, and it goes on to the
+ * next entry when told the buffer is too small. */
+static uint64_t NtQueryDirectoryObject(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    enum NcObType type;
+    if (!nc_ob_lookup(k, a[0], &type) || type != NC_OB_DIRECTORY) {
+        return NC_STATUS_INVALID_HANDLE;
+    }
+    if (!a[4]) {
+        return NC_STATUS_INVALID_PARAMETER;
+    }
+    const uint32_t want = (a[3] & 0xFF) ? 0 : nc_vm_rd32(k->vm, a[4]);
+    uint32_t n = 0;
+    for (int i = 0; i < MAX_LINKS; i++) {
+        if (!g_links[i].name[0] || !prefix_ci(g_links[i].name, "\\??\\") || n++ != want) {
+            continue;
+        }
+        const char *entry = g_links[i].name + 4;
+        const uint32_t len = (uint32_t)strlen(entry), need = 12 + len;
+        nc_vm_wr32(k->vm, a[4], want + 1);
+        if (a[5]) {
+            nc_vm_wr32(k->vm, a[5], need);
+        }
+        if (a[2] < need) {
+            return STATUS_BUFFER_TOO_SMALL;
+        }
+        uint8_t *out = nc_vm_host(k->vm, a[1]);
+        const bool nul = a[2] > need;
+        *(uint16_t *)out = (uint16_t)len;
+        *(uint16_t *)(out + 2) = (uint16_t)(len + nul);
+        nc_wr32(out + 4, a[1] + 12);
+        nc_wr32(out + 8, k->type_va[NC_OB_SYMLINK]);
+        memcpy(out + 12, entry, len);
+        if (nul) {
+            out[12 + len] = 0;
+        }
+        return NC_STATUS_SUCCESS;
+    }
+    return STATUS_NO_MORE_ENTRIES;
+}
+
 /* ------------------------------------------------------- device objects */
 
 /* DEVICE_OBJECT (nxdk xboxkrnl.h, CC0): Type 0x00, Size 0x02, ReferenceCount
@@ -2628,6 +2703,8 @@ void nc_io_register(NcKernel *k)
     nc_kernel_impl(k, "IoDismountVolumeByName", IoDismountVolumeByName);
     nc_kernel_impl(k, "NtOpenSymbolicLinkObject", NtOpenSymbolicLinkObject);
     nc_kernel_impl(k, "NtQuerySymbolicLinkObject", NtQuerySymbolicLinkObject);
+    nc_kernel_impl(k, "NtOpenDirectoryObject", NtOpenDirectoryObject);
+    nc_kernel_impl(k, "NtQueryDirectoryObject", NtQueryDirectoryObject);
     nc_kernel_impl(k, "ObReferenceObjectByName", ObReferenceObjectByName);
     nc_kernel_impl(k, "ObOpenObjectByName", ObOpenObjectByName);
     nc_kernel_impl(k, "IoCreateDevice", IoCreateDevice);
