@@ -5,7 +5,12 @@ import android.net.Uri
 import android.text.InputType
 import android.widget.EditText
 import com.google.android.material.materialswitch.MaterialSwitch
+import androidx.activity.result.IntentSenderRequest
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
 import com.izzy2lost.x1box.cloud.CloudSaves
+import com.izzy2lost.x1box.cloud.GoogleDrive
 import android.os.Bundle
 import android.text.format.DateFormat
 import android.text.format.Formatter
@@ -85,6 +90,14 @@ class SaveManagerActivity : AppCompatActivity() {
         }
         showCloudDialog()
       }
+    }
+
+  private val driveSignIn =
+    registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+      if (result.resultCode != RESULT_OK) return@registerForActivityResult
+      runCatching { Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(result.data) }
+        .onSuccess(::finishDriveSignIn)
+        .onFailure(::driveSignInFailed)
     }
 
   private val pickImportZip =
@@ -331,8 +344,7 @@ class SaveManagerActivity : AppCompatActivity() {
       .setTitle(R.string.cloud_saves_title)
     if (where == null) {
       builder.setMessage(R.string.cloud_saves_not_connected)
-        .setPositiveButton(R.string.cloud_saves_pick_folder) { _, _ -> pickCloudFolder.launch(null) }
-        .setNeutralButton(R.string.cloud_saves_webdav) { _, _ -> showWebDavDialog() }
+        .setPositiveButton(R.string.cloud_saves_connect_ellipsis) { _, _ -> showCloudChoices() }
         .setNegativeButton(R.string.save_manager_close, null)
     } else {
       builder.setMessage(getString(R.string.cloud_saves_connected, where))
@@ -344,6 +356,56 @@ class SaveManagerActivity : AppCompatActivity() {
         .setNegativeButton(R.string.save_manager_close, null)
     }
     builder.show()
+  }
+
+  private fun showCloudChoices() {
+    val choices = arrayOf(
+      getString(R.string.cloud_saves_google_drive),
+      getString(R.string.cloud_saves_pick_folder),
+      getString(R.string.cloud_saves_webdav),
+    )
+    MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Xemu_RoundedDialog)
+      .setTitle(R.string.cloud_saves_title)
+      .setItems(choices) { _, which ->
+        when (which) {
+          0 -> startDriveSignIn()
+          1 -> pickCloudFolder.launch(null)
+          else -> showWebDavDialog()
+        }
+      }
+      .setNegativeButton(android.R.string.cancel, null)
+      .show()
+  }
+
+  /* Google's account picker and consent screen, then a token for the drive.file scope. */
+  private fun startDriveSignIn() {
+    Identity.getAuthorizationClient(this).authorize(GoogleDrive.request(null))
+      .addOnSuccessListener { result ->
+        val pending = result.pendingIntent
+        if (result.hasResolution() && pending != null) {
+          driveSignIn.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+        } else {
+          finishDriveSignIn(result)
+        }
+      }
+      .addOnFailureListener(::driveSignInFailed)
+  }
+
+  private fun finishDriveSignIn(result: AuthorizationResult) {
+    val token = result.accessToken ?: return driveSignInFailed(IllegalStateException("no access token"))
+    runBusy(
+      work = { CloudSaves.connectDrive(this, token) },
+      done = { r -> r.onSuccess { showCloudDialog() }.onFailure(::driveSignInFailed) },
+    )
+  }
+
+  private fun driveSignInFailed(error: Throwable) {
+    val message = if ((error as? ApiException)?.statusCode == GoogleDrive.DEVELOPER_ERROR) {
+      getString(R.string.cloud_saves_drive_not_set_up)
+    } else {
+      getString(R.string.cloud_saves_connect_failed, error.message ?: error.javaClass.simpleName)
+    }
+    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
   }
 
   private fun showWebDavDialog() {

@@ -573,9 +573,12 @@
   <!-- Cloud saves (cloud/CloudSaves) -->
   <string name="cloud_saves_button">Cloud Saves</string>
   <string name="cloud_saves_title">Cloud saves</string>
-  <string name="cloud_saves_not_connected">Not connected. Pick a folder (one a sync app such as Nextcloud or Syncthing provides, or a USB drive) or a WebDAV server. Use the same one on each device.\n\nUse the same eeprom.bin on each device too: games that sign their saves reject saves signed with another console\'s keys.</string>
+  <string name="cloud_saves_not_connected">Not connected. Connect Google Drive, a folder (one a sync app such as Nextcloud or Syncthing provides, or a USB drive) or a WebDAV server. Use the same one on each device.\n\nUse the same eeprom.bin on each device too: games that sign their saves reject saves signed with another console\'s keys.</string>
   <string name="cloud_saves_connected">Connected to %1$s.\n\nTurn sync on for a game in its save list. Its saves go up after you play, and newer ones come down before it starts. Nothing in the cloud folder is ever overwritten: when two devices both changed a game\'s saves, you choose which to keep.</string>
-  <string name="cloud_saves_pick_folder">Choose folder</string>
+  <string name="cloud_saves_pick_folder">A folder (Syncthing, Nextcloud, USB…)</string>
+  <string name="cloud_saves_google_drive">Google Drive</string>
+  <string name="cloud_saves_connect_ellipsis">Connect…</string>
+  <string name="cloud_saves_drive_not_set_up">This build of the app isn\'t registered with Google, so it can\'t use Google Drive. Use a folder or WebDAV instead.</string>
   <string name="cloud_saves_webdav">WebDAV server</string>
   <string name="cloud_saves_disconnect">Disconnect</string>
   <string name="cloud_saves_sync_all">Sync now</string>

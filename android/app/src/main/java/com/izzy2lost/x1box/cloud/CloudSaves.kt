@@ -79,6 +79,7 @@ object CloudSaves {
   sealed class Connection {
     data class Tree(val uri: Uri) : Connection()
     data class WebDav(val url: String, val user: String) : Connection()
+    data class Drive(val email: String) : Connection()
   }
 
   fun connection(context: Context): Connection? {
@@ -89,6 +90,7 @@ object CloudSaves {
         val url = p.getString("url", null) ?: return null
         Connection.WebDav(url, p.getString("user", "") ?: "")
       }
+      "drive" -> Connection.Drive(p.getString("email", "") ?: "")
       else -> null
     }
   }
@@ -110,6 +112,17 @@ object CloudSaves {
       .putString("secret", encrypt(password)).putStringSet("titles", enabledTitles(context)).apply()
   }
 
+  /**
+   * Google Drive, with a token from the sign-in the save manager ran. Tests it by making or
+   * listing the folder; throws with the reason when that fails.
+   */
+  fun connectDrive(context: Context, token: String) {
+    GoogleDriveFolder(token, SUBFOLDER).names()
+    val email = GoogleDrive.email(token).orEmpty()
+    prefs(context).edit().clear().putString("type", "drive").putString("email", email)
+      .putStringSet("titles", enabledTitles(context)).apply()
+  }
+
   fun disconnect(context: Context) {
     val titles = enabledTitles(context)
     val tree = (connection(context) as? Connection.Tree)?.uri
@@ -127,12 +140,14 @@ object CloudSaves {
     is Connection.Tree -> Uri.decode(c.uri.lastPathSegment ?: c.uri.toString()).substringAfterLast(':')
       .ifEmpty { c.uri.toString() }
     is Connection.WebDav -> if (c.user.isNotEmpty()) "${c.user} @ ${Uri.parse(c.url).host}" else c.url
+    is Connection.Drive -> if (c.email.isNotEmpty()) "Google Drive (${c.email})" else "Google Drive"
     null -> null
   }
 
   private fun folder(context: Context): CloudFolder? = when (val c = connection(context)) {
     is Connection.Tree -> DocumentTreeFolder(context.contentResolver, c.uri, SUBFOLDER)
     is Connection.WebDav -> WebDavFolder(c.url, c.user, decrypt(prefs(context).getString("secret", "") ?: ""), SUBFOLDER)
+    is Connection.Drive -> GoogleDriveFolder(GoogleDrive.token(context, c.email.ifEmpty { null }), SUBFOLDER)
     null -> null
   }
 
