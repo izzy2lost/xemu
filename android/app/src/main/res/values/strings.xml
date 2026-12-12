@@ -462,6 +462,9 @@
   <string name="hakux_controllers_reset">Reset Players</string>
   <string name="hakux_controllers_reset_done">Press a button on each controller, player 1 first</string>
   <string name="hakux_mods_hint">Mods patch the game\'s code as it starts: a change takes effect when the game starts again. Turn on one frame rate mod at a time. Xbox Magic Patches (widescreen, 720p, 60 fps...) are listed when they fit this release.</string>
+  <string name="hakux_online_mods_hint">You\'re playing online (Insignia or XLink Kai), so frame rate mods, gameplay patches, cheats and trainers stay off to keep matches fair. Display patches (720p, widescreen, 480i) still apply. Your choices are kept for offline play.</string>
+  <string name="hakux_online_mod_blocked">Off while playing online</string>
+  <string name="hakux_online_cheats_blocked">Cheats and trainers are off while playing online (Insignia or XLink Kai).</string>
   <string name="hakux_jmp_unfit">Doesn\'t fit this release: %1$s</string>
   <string name="hakux_mods_none">There are no mods for this game yet.</string>
   <string name="hakux_mods_restart">Restart Game</string>

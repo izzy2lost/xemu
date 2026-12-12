@@ -22,7 +22,20 @@ data class HakuxMod(
   val refresh: Int = 0,
   /** An Xbox Magic Patch instead (assets hakux/jmp/<title ID>/<file>.JMP): the core resolves it. */
   val jmp: String? = null,
-)
+) {
+  /**
+   * May apply while playing online (Insignia, XLink Kai): only a Magic Patch that changes
+   * the picture (720p, widescreen, 480i fix, 21:9) and says nothing of FPS. hakuX's own
+   * mods are all frame rate mods, and "Misc" patches are mostly 60 FPS or change the game.
+   */
+  val allowedOnline: Boolean
+    get() = jmp != null && DISPLAY_PATCH.containsMatchIn(name) &&
+      !name.contains("fps", ignoreCase = true) && !description.contains("fps", ignoreCase = true)
+
+  private companion object {
+    val DISPLAY_PATCH = Regex("^(720p|widescreen|480i? ?fix|21x9)", RegexOption.IGNORE_CASE)
+  }
+}
 
 /**
  * hakuX's mods, packed as the APK's assets/mods (android/hakux/mods, the Gradle task
@@ -186,15 +199,18 @@ class HakuxModChoices(context: Context, gameKey: String) {
 object HakuxModRun {
   private const val TAG = "x1box-hakux-mods"
 
-  /** The manifest written, and the run's cheats in its order; null when the game has neither. */
-  fun write(context: Context, gameKey: String, target: File): List<HakuxCheat>? {
+  /**
+   * The manifest written, and the run's cheats in its order; null when the game has neither.
+   * [online]: only mods allowed online apply (HakuxMod.allowedOnline), every cheat starts off.
+   */
+  fun write(context: Context, gameKey: String, target: File, online: Boolean = false): List<HakuxCheat>? {
     val mods = HakuxModCatalog.load(context, gameKey)
     val cheatStore = HakuxCheatStore(context, gameKey)
     val cheats = cheatStore.load()
     if (mods.isEmpty() && cheats.isEmpty()) return null
     val lines = mutableListOf<String>()
     val modsOn = HakuxModChoices(context, gameKey).enabled()
-    val on = mods.filter { it.id in modsOn }
+    val on = mods.filter { it.id in modsOn && (!online || it.allowedOnline) }
     for (mod in on) {
       for ((disc, file) in HakuxModCatalog.extract(context, gameKey, mod.id)) {
         lines += "file\t${disc.replace('/', '\\')}\t${file.absolutePath}"
@@ -209,10 +225,11 @@ object HakuxModRun {
       }
     }
     on.maxOfOrNull { it.refresh }?.takeIf { it > 0 }?.let { lines += "refresh\t$it" }
-    lines += cheatStore.manifestLines(cheats)
+    lines += cheatStore.manifestLines(cheats, allOff = online)
     target.parentFile?.mkdirs()
     target.writeText(lines.joinToString("\n", postfix = "\n"))
-    Log.i(TAG, "$gameKey: ${on.size} of ${mods.size} mods on, ${cheats.size} cheats")
+    Log.i(TAG, "$gameKey: ${on.size} of ${mods.size} mods on, ${cheats.size} cheats" +
+      if (online) " (online: FPS mods, gameplay patches and cheats off)" else "")
     return cheats
   }
 }

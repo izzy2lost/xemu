@@ -45,8 +45,8 @@ class HakuxCheatStore(context: Context, gameKey: String) {
    * each with whether it is on, then its code lines. The core numbers them in this order
    * (nativeSetCheat's index).
    */
-  fun manifestLines(cheats: List<HakuxCheat>): List<String> {
-    val on = enabled()
+  fun manifestLines(cheats: List<HakuxCheat>, allOff: Boolean = false): List<String> {
+    val on = if (allOff) emptySet() else enabled()
     val lines = mutableListOf<String>()
     for (c in cheats) {
       lines += "cheat\t${if (c.name in on) 1 else 0}\t${if (c.once) 1 else 0}\t${c.name.tabless()}"

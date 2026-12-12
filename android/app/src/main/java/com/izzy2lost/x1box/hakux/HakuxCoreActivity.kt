@@ -235,6 +235,19 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     return keys.arg()
   }
 
+  /**
+   * Playing online with strangers: the internet network (Insignia; System Link off, as
+   * natArg) or System Link through XLink Kai. Frame rate mods, gameplay patches, cheats
+   * and trainers stay off then, as Insignia asks, so matches are fair. Read once, at launch.
+   */
+  private val playingOnline by lazy {
+    when (prefs.getString(SystemLink.PREF_MODE, SystemLink.MODE_OFF)) {
+      SystemLink.MODE_KAI -> true
+      SystemLink.MODE_HOST, SystemLink.MODE_JOIN, SystemLink.MODE_AUTO -> false
+      else -> prefs.getBoolean("setting_network_enable", false)
+    }.also { if (it) Log.i(TAG, "online: FPS mods, gameplay patches, cheats and trainers off") }
+  }
+
   /** "mods=<manifest>" with the game's mods that are on and its cheats (HakuxModRun), when it has any. */
   private fun modsArg(): String? {
     val key = discMeta?.gameKey ?: return null
@@ -242,7 +255,7 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     cheatStore = HakuxCheatStore(this, key)
     gameMods = runCatching { HakuxModCatalog.load(this, key) }.getOrDefault(emptyList())
     val manifest = File(filesDir, "hakux/run-mods.txt")
-    val cheats = runCatching { HakuxModRun.write(this, key, manifest) }
+    val cheats = runCatching { HakuxModRun.write(this, key, manifest, online = playingOnline) }
       .onFailure { Log.e(TAG, "mods: ${it.message}") }
       .getOrNull() ?: return null
     cheats.forEachIndexed { i, c -> cheatIndex[c.name] = i }
@@ -253,6 +266,7 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   private fun trainerArgs(): List<String> {
     val key = discMeta?.gameKey ?: return emptyList()
     val store = HakuxTrainerStore(this, key).also { trainerStore = it }
+    if (playingOnline) return emptyList()
     return runCatching { store.launchArgs() }
       .onFailure { Log.e(TAG, "trainers: ${it.message}") }
       .getOrDefault(emptyList())
@@ -838,7 +852,7 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     val pad = (24 * dp).toInt()
     val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     content.addView(TextView(this).apply {
-      setText(R.string.hakux_mods_hint)
+      setText(if (playingOnline) R.string.hakux_online_mods_hint else R.string.hakux_mods_hint)
       setPadding(pad, (8 * dp).toInt(), pad, (8 * dp).toInt())
     })
     // Magic Patches the core found don't fit this disc's default.xbe: left out, unless one is on
@@ -855,7 +869,12 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     val list = checkList(
       shown.map { m ->
         val why = jmpStatus[m.id]?.takeIf { !it.first }?.second
-        m.name to (if (why != null) getString(R.string.hakux_jmp_unfit, why) else m.description)
+        m.name to when {
+          why != null -> getString(R.string.hakux_jmp_unfit, why)
+          playingOnline && !m.allowedOnline ->
+            getString(R.string.hakux_online_mod_blocked) + if (m.description.isNotEmpty()) " · ${m.description}" else ""
+          else -> m.description
+        }
       },
       BooleanArray(shown.size) { shown[it].id in before },
     ) { i, on -> choices.set(shown[i].id, on) }
@@ -959,6 +978,10 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
    */
   private fun showCheats() {
     val store = cheatStore ?: return
+    if (playingOnline) {
+      Toast.makeText(this, R.string.hakux_online_cheats_blocked, Toast.LENGTH_LONG).show()
+      return
+    }
     val done = holdPause()
     val cheats = store.load()
     val on = store.enabled()
@@ -1013,6 +1036,7 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
 
   /** A cheat on or off in the core (added to it first if it hasn't it) and so kept for the game. */
   private fun setCheat(cheat: HakuxCheat, on: Boolean) {
+    if (on && playingOnline) return
     val index = cheatIndex[cheat.name] ?: addCheatToCore(cheat, on) ?: return
     nativeSetCheat(index, on)
     cheatStore?.setEnabled(cheat.name, on)
