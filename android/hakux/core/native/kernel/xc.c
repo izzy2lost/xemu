@@ -227,6 +227,30 @@ static uint64_t XcPKEncPublic(NcKernel *k, NcFrame *f, const uint32_t *a)
     return pk_public(k, a[0], host(k, a[1]), host(k, a[2]));
 }
 
+/* XcPKDecPrivate(pbPrvKey, pbInput, pbOutput) -> BOOLEAN: out = in^d mod n with
+ * a BSAFE private key ("RSA2": the public header and modulus, then the five
+ * CRT values of keylen/2 bytes each, then d of keylen bytes). Retail titles
+ * hold no private keys; this is for completeness. */
+static uint64_t XcPKDecPrivate(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const uint32_t prv = a[0];
+    const uint32_t keylen = nc_vm_rd32(k->vm, prv + 4), bitlen = nc_vm_rd32(k->vm, prv + 8);
+    if (nc_vm_rd32(k->vm, prv) != 0x32415352u || keylen < bitlen / 8 || keylen > 1024 || keylen % 8) {
+        return 0;
+    }
+    const unsigned n = keylen / 4;
+    uint32_t *x = calloc(n, 4), *r = calloc(n, 4);
+    memcpy(x, host(k, a[1]), bitlen / 8);
+    const uint32_t mod = prv + 0x14, d = mod + keylen + 5 * (keylen / 2);
+    const bool ok = nc_modexp(r, x, host(k, d), host(k, mod), n);
+    if (ok) {
+        memcpy(host(k, a[2]), r, keylen);
+    }
+    free(x);
+    free(r);
+    return ok;
+}
+
 /* XcVerifyPKCS1Signature(pbSig, pbPubKey, pbDigest): the signature decrypts to a
  * PKCS #1 type 1 block holding the SHA-1 digest. The block's byte order isn't
  * pinned down yet, so both orders are accepted and the match is logged. */
@@ -281,6 +305,7 @@ void nc_xc_register(NcKernel *k)
     nc_kernel_impl(k, "XcModExp", XcModExp);
     nc_kernel_impl(k, "XcPKGetKeyLen", XcPKGetKeyLen);
     nc_kernel_impl(k, "XcPKEncPublic", XcPKEncPublic);
+    nc_kernel_impl(k, "XcPKDecPrivate", XcPKDecPrivate);
     nc_kernel_impl(k, "XcVerifyPKCS1Signature", XcVerifyPKCS1Signature);
     nc_kernel_impl(k, "XcCryptService", XcCryptService);
     nc_kernel_impl(k, "XcUpdateCrypto", XcUpdateCrypto);

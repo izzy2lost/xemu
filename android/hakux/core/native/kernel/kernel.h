@@ -41,6 +41,7 @@ extern "C" {
 #define NC_KORDINAL_SEH_NESTED    0x3F8u  /* the kernel's handler around a handler call */
 #define NC_KORDINAL_SEH_COLLIDED  0x3F7u  /* the same, during an unwind */
 #define NC_KORDINAL_APU_SPIN      0x3F5u  /* DirectSound waits on the GP DSP's mailbox (fixups.c) */
+#define NC_KORDINAL_HELPER        0x3F4u  /* guest code the kernel installed calls a helper (nc_kernel_helper) */
 
 enum NcKAbi { NC_KABI_STDCALL, NC_KABI_FASTCALL, NC_KABI_CDECL, NC_KABI_DATA };
 
@@ -471,6 +472,13 @@ uint32_t nc_mm_contig_alloc(NcKernel *k, uint32_t size);
 void nc_ke_register(NcKernel *k);
 /* KeSetEvent on a guest event object; returns the previous state. */
 uint32_t nc_ke_set_event(NcKernel *k, uint32_t event);
+/* Queue objects (KQUEUE, ke.c): initialize; insert an entry at the tail or
+ * head (returns the previous count; waiters wake); remove the first, 0 if
+ * none; the entries queued. */
+void nc_ke_queue_init(NcKernel *k, uint32_t q, uint32_t count);
+uint32_t nc_ke_queue_insert(NcKernel *k, uint32_t q, uint32_t entry, bool head);
+uint32_t nc_ke_queue_remove(NcKernel *k, uint32_t q);
+int32_t nc_ke_queue_depth(NcKernel *k, uint32_t q);
 /* KeClearEvent. */
 void nc_ke_clear_event(NcKernel *k, uint32_t event);
 /* KeInitializeEvent: type 0 notification, 1 synchronization. */
@@ -617,6 +625,8 @@ bool nc_apc_begin_frame(NcKernel *k, NcFrame *f, NcThread *t, uint32_t final_esp
 void nc_apc_return(NcKernel *k, NcFrame *f);
 /* rtl.c: RtlNtStatusToDosError. */
 uint32_t nc_rtl_status_to_dos(uint32_t status);
+/* rtl.c: MSVC printf over guest arguments at argp; returns the full length. */
+size_t nc_rtl_format(NcKernel *k, uint32_t fmt_va, uint32_t argp, char *out, size_t cap);
 
 /* The pad MmClaimGpuInstanceMemory reports above the GPU's memory, at the
  * top of RAM (mm.c), kept from allocations from boot. */
@@ -669,6 +679,25 @@ void nc_x86mmio_note(uint32_t eip);
 void nc_x86mmio_flush(NcKernel *k);
 bool nc_x86mmio_is_site(uint32_t eip);
 bool nc_x86mmio_hook(NcKernel *k, NcFrame *f, uint32_t eip);
+
+/* Exports written as guest code (the I/O manager's synchronous request, the
+ * blocking queue removals, the IRP completion loop): they call back into the
+ * kernel with `push args...; push id; call nc_kernel_helper_va` (stdcall:
+ * the helper pops its id and nargs arguments) and get its result in EAX. The
+ * code lives in a fixed area (NC_KERNEL_VA + 0x12C00, 0x400 bytes) written at
+ * init by nc_kernel_guest_code_install, so a savestate's return addresses into
+ * it stay valid. */
+typedef uint32_t (*NcKHelper)(NcKernel *k, NcFrame *f, const uint32_t *args);
+enum { NC_KHELPER_IRP_CONTINUE, NC_KHELPER_QUEUE_TRY, NC_KHELPER_IOCOMPLETION_TRY, NC_KHELPERS };
+void nc_kernel_helper(unsigned id, NcKHelper fn, unsigned nargs);
+uint32_t nc_kernel_helper_va(void);
+#define NC_KERNEL_GUEST_CODE    (NC_KERNEL_VA + 0x12C00u)
+#define NC_KERNEL_GUEST_CODE_END (NC_KERNEL_VA + 0x13000u)
+/* io.c: writes the guest-code exports and points their trampolines at them. */
+void nc_kernel_guest_code_install(NcKernel *k);
+/* io.c: the guest-code IRP completion loop (IofCompleteRequest's completion
+ * routines run from it). */
+uint32_t nc_io_completion_loop_va(void);
 
 /* The CPU's system-op callback (opaque = NcKernel). */
 bool nc_kernel_sysop(void *opaque, NcFrame *f, enum NcSysOp op, unsigned size);

@@ -400,8 +400,49 @@ void nc_seh_stub(NcKernel *k, NcFrame *f, unsigned ordinal)
     }
 }
 
+/* ExRaiseStatus(Status) / RtlRaiseStatus(Status): raises a noncontinuable
+ * exception of that code from the caller, its record in the level's frame. */
+static uint64_t RtlRaiseStatus(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    NcThread *t = k->current;
+    const uint32_t esp = nc_frame_gpr(f, NC_ESP), ret = rd(k, esp);
+    NcSeh *l = t ? push_level(k, f, t, esp) : NULL;
+    if (!l) {
+        return 0;
+    }
+    l->rec = l->base + LV_REC;
+    memset(nc_vm_host(k->vm, l->rec), 0, ER_SIZE);
+    wr(k, l->rec + ER_CODE, a[0]);
+    wr(k, l->rec + ER_FLAGS, EXCEPTION_NONCONTINUABLE);
+    wr(k, l->rec + ER_ADDRESS, ret);
+    capture(k, f, l->ctx, ret, esp + 8);
+    l->reg = chain_head(k);
+    k->redirected = true;
+    static unsigned s_logged;
+    if (s_logged++ < 32) {
+        nc_log("hakuX-native", "seh: t%u raises status %08x at %08x", t->id, a[0], ret);
+    }
+    step(k, f, t);
+    return 0;
+}
+
+/* RtlCaptureContext(ContextRecord): the caller's registers, as they are
+ * when it returns. */
+static uint64_t RtlCaptureContext(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const uint32_t esp = nc_frame_gpr(f, NC_ESP);
+    capture(k, f, a[0], rd(k, esp), esp + 8);
+    return 0;
+}
+
 void nc_seh_register(NcKernel *k)
 {
+    /* ExRaiseException(ExceptionRecord) is RtlRaiseException */
+    nc_kernel_impl(k, "ExRaiseException", RtlRaiseException);
+    nc_kernel_impl(k, "ExRaiseStatus", RtlRaiseStatus);
+    nc_kernel_impl(k, "RtlRaiseStatus", RtlRaiseStatus);
+    nc_kernel_impl(k, "RtlCaptureContext", RtlCaptureContext);
+
     nc_kernel_impl(k, "RtlRaiseException", RtlRaiseException);
     nc_kernel_impl(k, "RtlUnwind", RtlUnwind);
 }

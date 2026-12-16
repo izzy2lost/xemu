@@ -37,7 +37,7 @@ static const NcKExport *k_by_ordinal[NC_KORDINAL_MAX];
 #define K_KPCR     0x10000u
 #define K_IDT      0x11000u /* 256 gates of 8 bytes */
 #define K_FAST     0x12000u /* exports run as guest code (install_fast_paths) */
-#define K_FAST_END 0x13000u
+#define K_FAST_END 0x12C00u /* then the guest-code exports (NC_KERNEL_GUEST_CODE) */
 _Static_assert(K_FAST_END <= NC_KERNEL_SIZE, "kernel code fits in reserved physical RAM");
 
 /* Kernel pool: starts with one 64 KiB chunk of physical RAM, reached through
@@ -374,6 +374,54 @@ static void install_fast_paths(NcKernel *k, uint8_t *km)
     k->code_next = NC_KERNEL_VA + off;
 }
 
+/* ------------------------------------------------- guest-code helpers */
+
+static struct {
+    NcKHelper fn;
+    unsigned nargs;
+} g_helpers[NC_KHELPERS];
+
+void nc_kernel_helper(unsigned id, NcKHelper fn, unsigned nargs)
+{
+    if (id < NC_KHELPERS) {
+        g_helpers[id].fn = fn;
+        g_helpers[id].nargs = nargs;
+    }
+}
+
+uint32_t nc_kernel_helper_va(void)
+{
+    return NC_KERNEL_VA + K_STUBS + 8 * 10; /* the tenth stub (nc_kernel_init) */
+}
+
+/* At the helper stub: [esp] return address, [esp+4] id, then its arguments. */
+static void helper_call(NcKernel *k, NcFrame *f)
+{
+    const uint32_t esp = nc_frame_gpr(f, NC_ESP);
+    const uint32_t ret = nc_vm_rd32(k->vm, esp), id = nc_vm_rd32(k->vm, esp + 4);
+    if (id >= NC_KHELPERS || !g_helpers[id].fn) {
+        nc_kernel_request_stop(k, f, "kernel helper %u from %08x: none", id, ret);
+        return;
+    }
+    uint32_t args[8] = {0};
+    const unsigned n = g_helpers[id].nargs < 8 ? g_helpers[id].nargs : 8;
+    for (unsigned i = 0; i < n; i++) {
+        args[i] = nc_vm_rd32(k->vm, esp + 8 + 4 * i);
+    }
+    k->call_pop = 4 + 4 + 4 * g_helpers[id].nargs;
+    k->frame = f;
+    k->redirected = false;
+    k->in_call = true;
+    const uint32_t r = g_helpers[id].fn(k, f, args);
+    k->in_call = false;
+    if (k->redirected || k->stop) {
+        return;
+    }
+    nc_frame_set_gpr(f, NC_EAX, r);
+    nc_frame_set_gpr(f, NC_ESP, esp + k->call_pop);
+    nc_frame_set_eip(f, ret);
+}
+
 uint32_t nc_kernel_code_alloc(NcKernel *k, uint32_t len)
 {
     const uint32_t va = (k->code_next + 15) & ~15u;
@@ -432,6 +480,7 @@ bool nc_kernel_init(NcKernel *k, NcVm *vm)
     }
 
     install_fast_paths(k, km);
+    nc_kernel_guest_code_install(k);
 
     /* A PE header with an export directory below the stubs, as the real
      * kernel image has: code that looks up exports by ordinal in the image
@@ -458,14 +507,17 @@ bool nc_kernel_init(NcKernel *k, NcVm *vm)
      * kernel runs (int 0x3F with a pseudo-ordinal), 8 bytes apart. */
     k->stop_va = NC_KERNEL_VA + K_STUBS;
     km[K_STUBS] = 0xF4;
-    static const uint16_t stub_ordinals[9] = {
+    static const uint16_t stub_ordinals[10] = {
         NC_KORDINAL_THREAD_RETURN, NC_KORDINAL_DPC_RETURN, NC_KORDINAL_CALLOUT_RETURN,
         NC_KORDINAL_ISR_RETURN,    NC_KORDINAL_APC_RETURN, NC_KORDINAL_TRAP,
-        NC_KORDINAL_SEH_RETURN,    NC_KORDINAL_SEH_NESTED, NC_KORDINAL_SEH_COLLIDED};
-    uint32_t *const stub_va[9] = {&k->thread_return_va, &k->dpc_return_va, &k->callout_return_va,
-                                  &k->isr_return_va,    &k->apc_return_va, &k->trap_va,
-                                  &k->seh_return_va,    &k->seh_nested_va, &k->seh_collided_va};
-    for (unsigned i = 0; i < 9; i++) {
+        NC_KORDINAL_SEH_RETURN,    NC_KORDINAL_SEH_NESTED, NC_KORDINAL_SEH_COLLIDED,
+        NC_KORDINAL_HELPER};
+    uint32_t helper_va = 0;
+    uint32_t *const stub_va[10] = {&k->thread_return_va, &k->dpc_return_va, &k->callout_return_va,
+                                   &k->isr_return_va,    &k->apc_return_va, &k->trap_va,
+                                   &k->seh_return_va,    &k->seh_nested_va, &k->seh_collided_va,
+                                   &helper_va};
+    for (unsigned i = 0; i < 10; i++) {
         *stub_va[i] = NC_KERNEL_VA + K_STUBS + 8 * (i + 1);
         uint8_t *s = km + K_STUBS + 8 * (i + 1);
         s[0] = 0xCD;
@@ -1168,6 +1220,10 @@ static void kcall(NcKernel *k, NcFrame *f, unsigned ordinal)
     if (ordinal == NC_KORDINAL_SEH_RETURN || ordinal == NC_KORDINAL_SEH_NESTED ||
         ordinal == NC_KORDINAL_SEH_COLLIDED) {
         nc_seh_stub(k, f, ordinal);
+        return;
+    }
+    if (ordinal == NC_KORDINAL_HELPER) {
+        helper_call(k, f);
         return;
     }
     if (ordinal == NC_KORDINAL_APU_SPIN) {

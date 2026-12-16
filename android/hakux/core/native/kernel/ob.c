@@ -11,6 +11,7 @@
 #include <strings.h>
 
 #define OB_HEADER 0x10u
+#define NC_STATUS_OBJECT_NAME_COLLISION_ 0xC0000035u
 
 /* Body size of each type's objects, for freeing them: file and symbolic-link
  * objects, all one size, whose host state goes with them (nc_io_close). Other
@@ -195,7 +196,8 @@ uint32_t nc_ob_create_named(NcKernel *k, enum NcObType type, uint32_t body_size,
     memcpy(nc_vm_host(k->vm, r + 12), name, len);
     nc_vm_wr32(k->vm, NAMES_HEAD, r);
     nc_log("hakuX-native", "ob: %s named %s", type == NC_OB_EVENT ? "event" : type == NC_OB_SEMAPHORE ? "semaphore"
-                                              : type == NC_OB_MUTANT ? "mutant" : "timer", name);
+                                              : type == NC_OB_MUTANT ? "mutant" : type == NC_OB_TIMER ? "timer"
+                                              : type == NC_OB_DIRECTORY ? "directory" : "object", name);
     return obj;
 }
 
@@ -226,8 +228,119 @@ static uint64_t NtDuplicateObject(NcKernel *k, NcFrame *f, const uint32_t *a)
     return NC_STATUS_SUCCESS;
 }
 
+/* The handle type for objects of the type object at tva: one of the kernel's,
+ * else (a type of the title's own) an event's, which nothing frees. */
+static enum NcObType handle_type(NcKernel *k, uint32_t tva)
+{
+    for (unsigned t = 0; t < NC_OB_TYPES; t++) {
+        if (k->type_va[t] == tva) {
+            return (enum NcObType)t;
+        }
+    }
+    return NC_OB_EVENT;
+}
+
+static bool type_ok(NcKernel *k, uint32_t object, uint32_t tva)
+{
+    return !tva || nc_vm_rd32(k->vm, object - OB_HEADER + 0x8) == tva;
+}
+
+/* ObCreateObject(ObjectType, ObjectAttributes, ObjectBodySize, Object) -> NTSTATUS:
+ * the body zeroed, named if the attributes name it */
+static uint64_t ObCreateObject(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const enum NcObType t = handle_type(k, a[0]);
+    uint32_t st = NC_STATUS_SUCCESS;
+    const uint32_t obj = nc_ob_create_named(k, t, a[2], a[1], &st);
+    if (!obj) {
+        return st ? st : NC_STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (st == NC_STATUS_SUCCESS) {
+        memset(nc_vm_host(k->vm, obj), 0, a[2]);
+        nc_vm_wr32(k->vm, obj - OB_HEADER + 0x8, a[0]);
+    }
+    nc_vm_wr32(k->vm, a[3], obj);
+    return st == NC_STATUS_OBJECT_NAME_EXISTS ? NC_STATUS_OBJECT_NAME_COLLISION_ : st;
+}
+
+/* ObInsertObject(Object, ObjectAttributes, ObjectPointerBias, Handle) -> NTSTATUS */
+static uint64_t ObInsertObject(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const uint32_t obj = a[0], hdr = obj - OB_HEADER;
+    const uint32_t h = nc_ob_handle(k, obj, handle_type(k, nc_vm_rd32(k->vm, hdr + 0x8)));
+    if (!h) {
+        return NC_STATUS_INSUFFICIENT_RESOURCES;
+    }
+    nc_vm_wr32(k->vm, hdr, nc_vm_rd32(k->vm, hdr) + a[2]);
+    if (a[3]) {
+        nc_vm_wr32(k->vm, a[3], h);
+    }
+    return NC_STATUS_SUCCESS;
+}
+
+/* ObMakeTemporaryObject(Object): names here are permanent; nothing to do */
+static uint64_t ObMakeTemporaryObject(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    return 0;
+}
+
+/* ObOpenObjectByPointer(Object, ObjectType, Handle) -> NTSTATUS */
+static uint64_t ObOpenObjectByPointer(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    if (!type_ok(k, a[0], a[1])) {
+        return NC_STATUS_OBJECT_TYPE_MISMATCH;
+    }
+    const uint32_t h = nc_ob_handle(k, a[0], handle_type(k, nc_vm_rd32(k->vm, a[0] - OB_HEADER + 0x8)));
+    if (!h) {
+        return NC_STATUS_INSUFFICIENT_RESOURCES;
+    }
+    nc_vm_wr32(k->vm, a[2], h);
+    return NC_STATUS_SUCCESS;
+}
+
+/* ObReferenceObjectByPointer(Object, ObjectType) -> NTSTATUS */
+static uint64_t ObReferenceObjectByPointer(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    if (!type_ok(k, a[0], a[1])) {
+        return NC_STATUS_OBJECT_TYPE_MISMATCH;
+    }
+    nc_vm_wr32(k->vm, a[0] - OB_HEADER, nc_vm_rd32(k->vm, a[0] - OB_HEADER) + 1);
+    return NC_STATUS_SUCCESS;
+}
+
+/* ObfReferenceObject(Object), fastcall */
+static uint64_t ObfReferenceObject(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    nc_vm_wr32(k->vm, a[0] - OB_HEADER, nc_vm_rd32(k->vm, a[0] - OB_HEADER) + 1);
+    return 0;
+}
+
+/* NtCreateDirectoryObject(DirectoryHandle, ObjectAttributes) -> NTSTATUS: an
+ * object directory, named; what titles put in one is found by full name */
+static uint64_t NtCreateDirectoryObject(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    uint32_t st = NC_STATUS_SUCCESS;
+    const uint32_t d = nc_ob_create_named(k, NC_OB_DIRECTORY, 0x40, a[1], &st);
+    if (!d) {
+        return st ? st : NC_STATUS_INSUFFICIENT_RESOURCES;
+    }
+    const uint32_t h = nc_ob_handle(k, d, NC_OB_DIRECTORY);
+    if (!h) {
+        return NC_STATUS_INSUFFICIENT_RESOURCES;
+    }
+    nc_vm_wr32(k->vm, a[0], h);
+    return st == NC_STATUS_OBJECT_NAME_EXISTS ? NC_STATUS_OBJECT_NAME_COLLISION_ : st;
+}
+
 void nc_ob_register(NcKernel *k)
 {
+    nc_kernel_impl(k, "ObCreateObject", ObCreateObject);
+    nc_kernel_impl(k, "ObInsertObject", ObInsertObject);
+    nc_kernel_impl(k, "ObMakeTemporaryObject", ObMakeTemporaryObject);
+    nc_kernel_impl(k, "ObOpenObjectByPointer", ObOpenObjectByPointer);
+    nc_kernel_impl(k, "ObReferenceObjectByPointer", ObReferenceObjectByPointer);
+    nc_kernel_impl(k, "ObfReferenceObject", ObfReferenceObject);
+    nc_kernel_impl(k, "NtCreateDirectoryObject", NtCreateDirectoryObject);
     nc_kernel_impl(k, "NtClose", NtClose);
     nc_kernel_impl(k, "NtDuplicateObject", NtDuplicateObject);
 }

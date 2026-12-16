@@ -25,3 +25,13 @@ census (`tools/native/census.sh`).
 | `IoSynchronousDeviceIoControlRequest` | zeros and success, logged | No device objects behind it; no title in the census sends one at boot. |
 | `NtDeviceIoControlFile`, `NtFsControlFile` | known codes answered; any other fails (invalid device request), logged once | The known ones are what titles send: the disk's geometry and partition info, the DVD drive's SCSI pass-through (the Xbox security page), and a format's volume lock, unlock and dismount. |
 | `KeReleaseSemaphore` past its limit | not released, logged once | The Xbox kernel raises STATUS_SEMAPHORE_LIMIT_EXCEEDED. |
+| `KeAlertThread`, `KeAlertResumeThread` | wake an alertable wait with STATUS_ALERTED | An alert isn't kept pending: a thread not in an alertable wait is not alerted later. |
+| `KeInitializeQueue` and the KQUEUE calls, `NtCreateIoCompletion` | entries in order, waiters woken | The concurrency count isn't enforced: a thread takes an entry whenever one is queued. |
+| `PsSetCreateThreadNotifyRoutine` | success, logged | The routine is never called. |
+| `HalEnableSystemInterrupt`, `HalDisableSystemInterrupt`, `HalClearSoftwareInterrupt` | nothing | Interrupt lines are routed by the emulated devices; software interrupts are delivered when they're requested. |
+| `MmDbgAllocateMemory` and the other `MmDbg` calls | NULL / no debug memory | A retail console has no debug memory. |
+| `IoMarkIrpMustComplete`, `IoQueueThreadIrp` | nothing | No thread rundown cancels IRPs here. |
+| `IofCallDriver` to a kernel device (no driver) | served directly | Read, write and device control on the disc and the drive's partitions run in C, not through a driver's dispatch routine. |
+| `XcPKDecPrivate` | BSAFE key layout, best guess | No title in the census calls it; the private exponent's place in the key blob is assumed. |
+| `DbgBreakPoint`, `DbgPrompt` and the other `Dbg` calls | nothing, empty answer | No debugger attached. |
+| `RtlAssert`, `RtlRip` | logged, the guest goes on | A retail kernel's asserts are compiled out. |

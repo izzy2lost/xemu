@@ -1014,8 +1014,274 @@ void nc_kernel_set_hd_key(NcKernel *k)
     set_title_keys(k);
 }
 
+/* ------------------------------------------- interlocked lists, 64-bit */
+
+/* A kernel call runs with the guest's one CPU held: none of these can be
+ * interrupted by a guest thread or ISR, which is what the Xbox kernel's
+ * spinlock (cli on its one CPU) and cmpxchg8b give. LIST_ENTRY: Flink,
+ * Blink. SLIST_HEADER: Next, Depth (16), Sequence (16). */
+
+static uint64_t rd64(NcKernel *k, uint32_t va)
+{
+    return (uint64_t)nc_vm_rd32(k->vm, va) | (uint64_t)nc_vm_rd32(k->vm, va + 4) << 32;
+}
+
+static void wr64(NcKernel *k, uint32_t va, uint64_t v)
+{
+    nc_vm_wr32(k->vm, va, (uint32_t)v);
+    nc_vm_wr32(k->vm, va + 4, (uint32_t)(v >> 32));
+}
+
+/* ExInterlockedAddLargeInteger(Addend, Increment, Lock) -> the old value */
+static uint64_t ExInterlockedAddLargeInteger(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const uint64_t old = rd64(k, a[0]);
+    wr64(k, a[0], old + ((uint64_t)a[1] | (uint64_t)a[2] << 32));
+    return old;
+}
+
+/* ExInterlockedAddLargeStatistic(Addend, Increment: ULONG), fastcall */
+static uint64_t ExInterlockedAddLargeStatistic(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    wr64(k, a[0], rd64(k, a[0]) + a[1]);
+    return 0;
+}
+
+/* ExInterlockedCompareExchange64(Destination, Exchange, Comparand), fastcall:
+ * the old value; Exchange and Comparand point at theirs */
+static uint64_t ExInterlockedCompareExchange64(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const uint64_t old = rd64(k, a[0]);
+    if (old == rd64(k, a[2])) {
+        wr64(k, a[0], rd64(k, a[1]));
+    }
+    return old;
+}
+
+/* ExfInterlockedInsertHeadList(ListHead, ListEntry), fastcall -> the old first entry, NULL if it was empty */
+static uint64_t ExfInterlockedInsertHeadList(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const uint32_t head = a[0], e = a[1], first = nc_vm_rd32(k->vm, head);
+    nc_vm_wr32(k->vm, e, first);
+    nc_vm_wr32(k->vm, e + 4, head);
+    nc_vm_wr32(k->vm, first + 4, e);
+    nc_vm_wr32(k->vm, head, e);
+    return first == head ? 0 : first;
+}
+
+/* ExfInterlockedInsertTailList(ListHead, ListEntry), fastcall -> the old last entry, NULL if it was empty */
+static uint64_t ExfInterlockedInsertTailList(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const uint32_t head = a[0], e = a[1], last = nc_vm_rd32(k->vm, head + 4);
+    nc_vm_wr32(k->vm, e, head);
+    nc_vm_wr32(k->vm, e + 4, last);
+    nc_vm_wr32(k->vm, last, e);
+    nc_vm_wr32(k->vm, head + 4, e);
+    return last == head ? 0 : last;
+}
+
+/* ExfInterlockedRemoveHeadList(ListHead), fastcall -> the entry removed, NULL if empty */
+static uint64_t ExfInterlockedRemoveHeadList(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const uint32_t head = a[0], first = nc_vm_rd32(k->vm, head);
+    if (first == head) {
+        return 0;
+    }
+    const uint32_t next = nc_vm_rd32(k->vm, first);
+    nc_vm_wr32(k->vm, head, next);
+    nc_vm_wr32(k->vm, next + 4, head);
+    return first;
+}
+
+/* InterlockedPushEntrySList(ListHead, ListEntry), fastcall -> the old first entry */
+static uint64_t InterlockedPushEntrySList(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const uint32_t first = nc_vm_rd32(k->vm, a[0]), ds = nc_vm_rd32(k->vm, a[0] + 4);
+    nc_vm_wr32(k->vm, a[1], first);
+    nc_vm_wr32(k->vm, a[0], a[1]);
+    nc_vm_wr32(k->vm, a[0] + 4, ds + 0x00010001u);     /* Depth + 1, Sequence + 1 */
+    return first;
+}
+
+/* InterlockedPopEntrySList(ListHead), fastcall -> the entry taken, NULL if empty */
+static uint64_t InterlockedPopEntrySList(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const uint32_t first = nc_vm_rd32(k->vm, a[0]);
+    if (!first) {
+        return 0;
+    }
+    nc_vm_wr32(k->vm, a[0], nc_vm_rd32(k->vm, first));
+    const uint32_t ds = nc_vm_rd32(k->vm, a[0] + 4);
+    nc_vm_wr32(k->vm, a[0] + 4, (ds & 0xFFFF0000u) | ((ds - 1) & 0xFFFFu));
+    return first;
+}
+
+/* InterlockedFlushSList(ListHead), fastcall -> the old first entry; the list is empty */
+static uint64_t InterlockedFlushSList(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const uint32_t first = nc_vm_rd32(k->vm, a[0]);
+    nc_vm_wr32(k->vm, a[0], 0);
+    nc_vm_wr32(k->vm, a[0] + 4, nc_vm_rd32(k->vm, a[0] + 4) & 0xFFFF0000u);
+    return first;
+}
+
+/* ------------------------------------------------------------ Dbg, Mm debug */
+
+/* DbgBreakPointWithStatus(Status), DbgLoadImageSymbols, DbgUnLoadImageSymbols:
+ * no debugger is attached */
+static uint64_t DbgNothing(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    return 0;
+}
+
+/* DbgPrompt(Prompt, Response, MaximumResponseLength) -> ULONG: no debugger answers */
+static uint64_t DbgPrompt(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    char p[256];
+    nc_log("hakuX-native-dbg", "DbgPrompt: %s", a[0] ? guest_str(k, a[0], p, sizeof(p)) : "");
+    if (a[1] && a[2]) {
+        *(char *)nc_vm_host(k->vm, a[1]) = 0;
+    }
+    return 0;
+}
+
+/* The debug kit's extra memory: a retail console has none. */
+/* MmDbgAllocateMemory(NumberOfBytes, Protect) -> NULL */
+static uint64_t MmDbgAllocateMemory(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    return 0;
+}
+
+/* MmDbgWriteCheck(VirtualAddress, Opaque) -> a writable address for it, or NULL */
+static uint64_t MmDbgWriteCheck(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    return nc_vm_phys(k->vm, a[0]) == UINT32_MAX ? 0 : a[0];
+}
+
+/* KeBugCheckEx(BugCheckCode, Parameter1..4) */
+static uint64_t KeBugCheckEx(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    nc_kernel_request_stop(k, f, "KeBugCheckEx(%08x, %08x, %08x, %08x, %08x) from %08x", a[0], a[1], a[2], a[3], a[4],
+                           nc_vm_rd32(k->vm, nc_frame_gpr(f, NC_ESP)));
+    return 0;
+}
+
+/* --------------------------------------------------------------- HAL */
+
+static uint8_t g_smc_scratch;
+
+/* HalWriteSMCScratchRegister(ScratchRegister): the SMC's scratch byte (the
+ * dashboard's boot reason flags); kept, nothing reads it back here */
+static uint64_t HalWriteSMCScratchRegister(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    g_smc_scratch = (uint8_t)a[0];
+    return 0;
+}
+
+/* HalRequestSoftwareInterrupt(Request: KIRQL), fastcall: a DISPATCH_LEVEL
+ * request runs queued DPCs once the IRQL is below it; APC_LEVEL has nothing
+ * to do here (APCs run in alertable waits). HalClearSoftwareInterrupt: nothing
+ * stays requested. */
+static uint64_t HalRequestSoftwareInterrupt(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    if ((uint8_t)a[0] == 2 && *(uint8_t *)nc_vm_host(k->vm, k->kpcr_va + 0x24) < 2 && nc_dpc_pending()) {
+        k->resched = true;
+    }
+    return 0;
+}
+
+/* HalEnableSystemInterrupt(BusInterruptLevel, InterruptMode),
+ * HalDisableSystemInterrupt(BusInterruptLevel): a line is delivered while an
+ * interrupt object is connected to it (intr.c), which is what the Xbox
+ * kernel's KeConnectInterrupt enables it for. */
+
+/* READ_PORT_BUFFER_UCHAR/USHORT/ULONG(Port, Buffer, Count),
+ * WRITE_PORT_BUFFER_*: rep ins / rep outs. */
+static void port_buffer(NcKernel *k, const uint32_t *a, unsigned bytes, bool out)
+{
+    for (uint32_t i = 0; i < a[2]; i++) {
+        uint8_t *p = nc_vm_host(k->vm, a[1] + i * bytes);
+        if (out) {
+            uint32_t v = 0;
+            memcpy(&v, p, bytes);
+            nc_port_out((uint16_t)a[0], bytes, v);
+        } else {
+            const uint32_t v = nc_port_in((uint16_t)a[0], bytes);
+            memcpy(p, &v, bytes);
+        }
+    }
+}
+
+static uint64_t READ_PORT_BUFFER_UCHAR(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    port_buffer(k, a, 1, false);
+    return 0;
+}
+
+static uint64_t READ_PORT_BUFFER_USHORT(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    port_buffer(k, a, 2, false);
+    return 0;
+}
+
+static uint64_t READ_PORT_BUFFER_ULONG(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    port_buffer(k, a, 4, false);
+    return 0;
+}
+
+static uint64_t WRITE_PORT_BUFFER_UCHAR(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    port_buffer(k, a, 1, true);
+    return 0;
+}
+
+static uint64_t WRITE_PORT_BUFFER_USHORT(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    port_buffer(k, a, 2, true);
+    return 0;
+}
+
+static uint64_t WRITE_PORT_BUFFER_ULONG(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    port_buffer(k, a, 4, true);
+    return 0;
+}
+
 void nc_ex_register(NcKernel *k)
 {
+    nc_kernel_impl(k, "ExInterlockedAddLargeInteger", ExInterlockedAddLargeInteger);
+    nc_kernel_impl(k, "ExInterlockedAddLargeStatistic", ExInterlockedAddLargeStatistic);
+    nc_kernel_impl(k, "ExInterlockedCompareExchange64", ExInterlockedCompareExchange64);
+    nc_kernel_impl(k, "ExfInterlockedInsertHeadList", ExfInterlockedInsertHeadList);
+    nc_kernel_impl(k, "ExfInterlockedInsertTailList", ExfInterlockedInsertTailList);
+    nc_kernel_impl(k, "ExfInterlockedRemoveHeadList", ExfInterlockedRemoveHeadList);
+    nc_kernel_impl(k, "InterlockedPushEntrySList", InterlockedPushEntrySList);
+    nc_kernel_impl(k, "InterlockedPopEntrySList", InterlockedPopEntrySList);
+    nc_kernel_impl(k, "InterlockedFlushSList", InterlockedFlushSList);
+    nc_kernel_impl(k, "DbgBreakPointWithStatus", DbgNothing);
+    nc_kernel_impl(k, "DbgLoadImageSymbols", DbgNothing);
+    nc_kernel_impl(k, "DbgUnLoadImageSymbols", DbgNothing);
+    nc_kernel_impl(k, "DbgPrompt", DbgPrompt);
+    nc_kernel_impl(k, "MmDbgAllocateMemory", MmDbgAllocateMemory);
+    nc_kernel_impl(k, "MmDbgFreeMemory", DbgNothing);
+    nc_kernel_impl(k, "MmDbgQueryAvailablePages", DbgNothing);
+    nc_kernel_impl(k, "MmDbgReleaseAddress", DbgNothing);
+    nc_kernel_impl(k, "MmDbgWriteCheck", MmDbgWriteCheck);
+    nc_kernel_impl(k, "KeBugCheckEx", KeBugCheckEx);
+    nc_kernel_impl(k, "HalWriteSMCScratchRegister", HalWriteSMCScratchRegister);
+    nc_kernel_impl(k, "HalRequestSoftwareInterrupt", HalRequestSoftwareInterrupt);
+    nc_kernel_impl(k, "HalClearSoftwareInterrupt", HalNothing);
+    nc_kernel_impl(k, "HalEnableSystemInterrupt", HalNothing);
+    nc_kernel_impl(k, "HalDisableSystemInterrupt", HalNothing);
+    nc_kernel_impl(k, "FscInvalidateIdleBlocks", HalNothing);
+    nc_kernel_impl(k, "READ_PORT_BUFFER_UCHAR", READ_PORT_BUFFER_UCHAR);
+    nc_kernel_impl(k, "READ_PORT_BUFFER_USHORT", READ_PORT_BUFFER_USHORT);
+    nc_kernel_impl(k, "READ_PORT_BUFFER_ULONG", READ_PORT_BUFFER_ULONG);
+    nc_kernel_impl(k, "WRITE_PORT_BUFFER_UCHAR", WRITE_PORT_BUFFER_UCHAR);
+    nc_kernel_impl(k, "WRITE_PORT_BUFFER_USHORT", WRITE_PORT_BUFFER_USHORT);
+    nc_kernel_impl(k, "WRITE_PORT_BUFFER_ULONG", WRITE_PORT_BUFFER_ULONG);
+
     nc_kernel_impl(k, "ExAllocatePool", ExAllocatePool);
     nc_kernel_impl(k, "ExAllocatePoolWithTag", ExAllocatePoolWithTag);
     nc_kernel_impl(k, "ExFreePool", ExFreePool);

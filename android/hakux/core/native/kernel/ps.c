@@ -754,8 +754,85 @@ static uint64_t PsTerminateSystemThread(NcKernel *k, NcFrame *f, const uint32_t 
     return 0;
 }
 
+/* PsCreateSystemThread(ThreadHandle, ThreadId, StartRoutine, StartContext, DebuggerThread):
+ * PsCreateSystemThreadEx with the default stack and no TLS or extension */
+static uint64_t PsCreateSystemThread(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const uint32_t ex[10] = {a[0], 0, 0, 0, a[1], a[2], a[3], 0, a[4], 0};
+    return PsCreateSystemThreadEx(k, f, ex);
+}
+
+/* Ends t's alertable wait with STATUS_ALERTED; returns whether it was waiting so. */
+static bool alert(NcKernel *k, NcThread *t)
+{
+    if (t->state != NC_T_WAITING || !t->wait.alertable) {
+        return false;
+    }
+    nc_context_set_gpr(&t->ctx, NC_EAX, 0x00000101u); /* STATUS_ALERTED */
+    t->state = NC_T_READY;
+    if (k->current && t->priority > k->current->priority) {
+        k->resched = true;
+    }
+    return true;
+}
+
+/* KeAlertThread(Thread, AlertMode) -> BOOLEAN it was alerted already (an alert
+ * isn't kept pending here: one not waiting alertably is not alerted) */
+static uint64_t KeAlertThread(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    NcThread *t = nc_ps_thread_of(k, a[0]);
+    if (t) {
+        alert(k, t);
+    }
+    return 0;
+}
+
+/* KeAlertResumeThread(Thread) -> previous suspend count */
+static uint64_t KeAlertResumeThread(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    NcThread *t = nc_ps_thread_of(k, a[0]);
+    if (!t) {
+        return 0;
+    }
+    alert(k, t);
+    return resume(k, t);
+}
+
+/* PsQueryStatistics(ProcessStatistics): PS_STATISTICS { Length, ThreadCount, HandleCount } */
+static uint64_t PsQueryStatistics(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    if (nc_vm_rd32(k->vm, a[0]) != 12) {
+        return NC_STATUS_INVALID_PARAMETER;
+    }
+    uint32_t threads = 0, handles = 0;
+    for (unsigned i = 0; i < k->threads_hi; i++) {
+        const enum NcThreadState st = k->threads[i].state;
+        threads += st != NC_T_FREE && st != NC_T_TERMINATED && &k->threads[i] != k->dpc_thread &&
+                   &k->threads[i] != k->isr_thread;
+    }
+    for (unsigned i = 1; i < NC_MAX_HANDLES; i++) {
+        handles += k->handle_table[i].object != 0;
+    }
+    nc_vm_wr32(k->vm, a[0] + 4, threads);
+    nc_vm_wr32(k->vm, a[0] + 8, handles);
+    return NC_STATUS_SUCCESS;
+}
+
+/* PsSetCreateThreadNotifyRoutine(NotifyRoutine): accepted, never called (no
+ * title in the census registers one; the debug monitor does) */
+static uint64_t PsSetCreateThreadNotifyRoutine(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    nc_log("hakuX-native", "ps: thread notify routine %08x registered: not called here", a[0]);
+    return NC_STATUS_SUCCESS;
+}
+
 void nc_ps_register(NcKernel *k)
 {
+    nc_kernel_impl(k, "PsCreateSystemThread", PsCreateSystemThread);
+    nc_kernel_impl(k, "KeAlertThread", KeAlertThread);
+    nc_kernel_impl(k, "KeAlertResumeThread", KeAlertResumeThread);
+    nc_kernel_impl(k, "PsQueryStatistics", PsQueryStatistics);
+    nc_kernel_impl(k, "PsSetCreateThreadNotifyRoutine", PsSetCreateThreadNotifyRoutine);
     nc_kernel_impl(k, "PsCreateSystemThreadEx", PsCreateSystemThreadEx);
     nc_kernel_impl(k, "PsTerminateSystemThread", PsTerminateSystemThread);
     nc_kernel_impl(k, "NtSuspendThread", NtSuspendThread);

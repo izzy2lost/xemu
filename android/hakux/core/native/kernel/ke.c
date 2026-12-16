@@ -22,6 +22,7 @@ enum {
     OBJ_NOTIFICATION_EVENT = 0,
     OBJ_SYNCHRONIZATION_EVENT = 1,
     OBJ_MUTANT = 2,
+    OBJ_QUEUE = 4,
     OBJ_SEMAPHORE = 5,
     OBJ_THREAD = 6,
     OBJ_NOTIFICATION_TIMER = 8,
@@ -1386,8 +1387,215 @@ static uint64_t KeNoBoost(NcKernel *k, NcFrame *f, const uint32_t *a)
     return 0;
 }
 
+
+/* -------------------------------------------------------------- queues */
+
+/* KQUEUE: header (signal state: the entries queued), EntryListHead 0x10,
+ * CurrentCount 0x18, MaximumCount 0x1C, ThreadListHead 0x20; 0x28 bytes.
+ * The concurrency count isn't enforced: a thread takes an entry whenever
+ * there is one. A queue waited on is signaled while it holds entries; a
+ * removal takes one (nc_ke_queue_remove) after the wait, in guest code that
+ * loops (io.c nc_kernel_guest_code_install). */
+#define Q_ENTRIES 0x10
+#define Q_CURRENT 0x18
+#define Q_MAXIMUM 0x1C
+#define Q_THREADS 0x20
+
+void nc_ke_queue_init(NcKernel *k, uint32_t q, uint32_t count)
+{
+    init_header(k, q, OBJ_QUEUE, 10, 0);
+    nc_vm_wr32(k->vm, q + Q_ENTRIES, q + Q_ENTRIES);
+    nc_vm_wr32(k->vm, q + Q_ENTRIES + 4, q + Q_ENTRIES);
+    nc_vm_wr32(k->vm, q + Q_CURRENT, 0);
+    nc_vm_wr32(k->vm, q + Q_MAXIMUM, count ? count : 1);
+    nc_vm_wr32(k->vm, q + Q_THREADS, q + Q_THREADS);
+    nc_vm_wr32(k->vm, q + Q_THREADS + 4, q + Q_THREADS);
+}
+
+uint32_t nc_ke_queue_insert(NcKernel *k, uint32_t q, uint32_t entry, bool head)
+{
+    const int32_t old = signal_state(k, q);
+    const uint32_t lh = q + Q_ENTRIES;
+    if (head) {
+        const uint32_t first = nc_vm_rd32(k->vm, lh);
+        nc_vm_wr32(k->vm, entry, first);
+        nc_vm_wr32(k->vm, entry + 4, lh);
+        nc_vm_wr32(k->vm, first + 4, entry);
+        nc_vm_wr32(k->vm, lh, entry);
+    } else {
+        const uint32_t last = nc_vm_rd32(k->vm, lh + 4);
+        nc_vm_wr32(k->vm, entry, lh);
+        nc_vm_wr32(k->vm, entry + 4, last);
+        nc_vm_wr32(k->vm, last, entry);
+        nc_vm_wr32(k->vm, lh + 4, entry);
+    }
+    set_signal_state(k, q, old + 1);
+    signaled(k);
+    return (uint32_t)old;
+}
+
+uint32_t nc_ke_queue_remove(NcKernel *k, uint32_t q)
+{
+    if (signal_state(k, q) <= 0) {
+        return 0;
+    }
+    const uint32_t lh = q + Q_ENTRIES, first = nc_vm_rd32(k->vm, lh);
+    if (first == lh) {
+        set_signal_state(k, q, 0);
+        return 0;
+    }
+    const uint32_t next = nc_vm_rd32(k->vm, first);
+    nc_vm_wr32(k->vm, lh, next);
+    nc_vm_wr32(k->vm, next + 4, lh);
+    set_signal_state(k, q, signal_state(k, q) - 1);
+    return first;
+}
+
+int32_t nc_ke_queue_depth(NcKernel *k, uint32_t q)
+{
+    return signal_state(k, q);
+}
+
+/* KeInitializeQueue(Queue, Count) */
+static uint64_t KeInitializeQueue(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    nc_ke_queue_init(k, a[0], a[1]);
+    return 0;
+}
+
+/* KeInsertQueue(Queue, Entry) / KeInsertHeadQueue(Queue, Entry) -> previous signal state */
+static uint64_t KeInsertQueue(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    return nc_ke_queue_insert(k, a[0], a[1], false);
+}
+
+static uint64_t KeInsertHeadQueue(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    return nc_ke_queue_insert(k, a[0], a[1], true);
+}
+
+/* KeRemoveQueue(Queue, WaitMode, Timeout) runs as guest code; this is its
+ * kernel half without the wait (NC_NO_FAST-style fallback and the helper):
+ * an entry, or STATUS_TIMEOUT when none is queued. */
+static uint64_t KeRemoveQueue(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const uint32_t e = nc_ke_queue_remove(k, a[0]);
+    return e ? e : NC_STATUS_TIMEOUT;
+}
+
+static uint32_t queue_try(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    return nc_ke_queue_remove(k, a[0]);
+}
+
+/* KeRundownQueue(Queue) -> the entries queued (a ring without the head), NULL if none */
+static uint64_t KeRundownQueue(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    const uint32_t q = a[0], lh = q + Q_ENTRIES, first = nc_vm_rd32(k->vm, lh);
+    if (first == lh) {
+        return 0;
+    }
+    const uint32_t last = nc_vm_rd32(k->vm, lh + 4);
+    nc_vm_wr32(k->vm, last, first);
+    nc_vm_wr32(k->vm, first + 4, last);
+    nc_vm_wr32(k->vm, lh, lh);
+    nc_vm_wr32(k->vm, lh + 4, lh);
+    set_signal_state(k, q, 0);
+    return first;
+}
+
+/* ------------------------------------------------------------ queries */
+
+/* NtQueryEvent(EventHandle, EventInformation): EventType, EventState */
+static uint64_t NtQueryEvent(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    enum NcObType type;
+    const uint32_t ev = nc_ob_lookup(k, a[0], &type);
+    if (!ev || type != NC_OB_EVENT) {
+        return ev ? NC_STATUS_OBJECT_TYPE_MISMATCH : NC_STATUS_INVALID_HANDLE;
+    }
+    nc_vm_wr32(k->vm, a[1], *(const uint8_t *)nc_vm_host(k->vm, ev));
+    nc_vm_wr32(k->vm, a[1] + 4, (uint32_t)signal_state(k, ev));
+    return NC_STATUS_SUCCESS;
+}
+
+/* NtQueryMutant(MutantHandle, MutantInformation): CurrentCount, OwnedByCaller, AbandonedState */
+static uint64_t NtQueryMutant(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    enum NcObType type;
+    const uint32_t m = nc_ob_lookup(k, a[0], &type);
+    if (!m || type != NC_OB_MUTANT) {
+        return m ? NC_STATUS_OBJECT_TYPE_MISMATCH : NC_STATUS_INVALID_HANDLE;
+    }
+    nc_vm_wr32(k->vm, a[1], (uint32_t)signal_state(k, m));
+    uint8_t *o = nc_vm_host(k->vm, a[1] + 4);
+    o[0] = k->current && nc_vm_rd32(k->vm, m + MUTANT_OWNER) == k->current->ethread;
+    o[1] = 0;
+    return NC_STATUS_SUCCESS;
+}
+
+/* NtQuerySemaphore(SemaphoreHandle, SemaphoreInformation): CurrentCount, MaximumCount */
+static uint64_t NtQuerySemaphore(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    enum NcObType type;
+    const uint32_t sem = nc_ob_lookup(k, a[0], &type);
+    if (!sem || type != NC_OB_SEMAPHORE) {
+        return sem ? NC_STATUS_OBJECT_TYPE_MISMATCH : NC_STATUS_INVALID_HANDLE;
+    }
+    nc_vm_wr32(k->vm, a[1], (uint32_t)signal_state(k, sem));
+    nc_vm_wr32(k->vm, a[1] + 4, nc_vm_rd32(k->vm, sem + SEMAPHORE_LIMIT));
+    return NC_STATUS_SUCCESS;
+}
+
+/* KeSetEventBoostPriority(Event, Thread): sets it; *Thread (if given) gets
+ * the waiter it releases, which here is none in particular. */
+static uint64_t KeSetEventBoostPriority(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    if (a[1]) {
+        nc_vm_wr32(k->vm, a[1], 0);
+    }
+    set_event(k, a[0]);
+    return 0;
+}
+
+/* KiUnlockDispatcherDatabase(OldIrql), fastcall: lowers the IRQL back, as KfLowerIrql */
+static uint64_t KiUnlockDispatcherDatabase(NcKernel *k, NcFrame *f, const uint32_t *a);
+
+/* KeSetPriorityProcess(Process, BasePriority) -> the old one: the process's
+ * base priority isn't used (each thread's is), kept for the next query. */
+static uint64_t KeSetPriorityProcess(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    static uint32_t s_base = BASE_PRIORITY;
+    const uint32_t old = s_base;
+    s_base = a[1] & 0xFF;
+    return old;
+}
+
+/* RtlEnterCriticalSectionAndRegion / RtlLeaveCriticalSectionAndRegion: a
+ * critical region changes nothing here (KeEnterCriticalRegion). */
+
+static uint64_t KiUnlockDispatcherDatabase(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    return KfLowerIrql(k, f, a);
+}
+
 void nc_ke_register(NcKernel *k)
 {
+    nc_kernel_impl(k, "KeInitializeQueue", KeInitializeQueue);
+    nc_kernel_impl(k, "KeInsertQueue", KeInsertQueue);
+    nc_kernel_impl(k, "KeInsertHeadQueue", KeInsertHeadQueue);
+    nc_kernel_impl(k, "KeRemoveQueue", KeRemoveQueue);
+    nc_kernel_impl(k, "KeRundownQueue", KeRundownQueue);
+    nc_kernel_helper(NC_KHELPER_QUEUE_TRY, queue_try, 1);
+    nc_kernel_impl(k, "NtQueryEvent", NtQueryEvent);
+    nc_kernel_impl(k, "NtQueryMutant", NtQueryMutant);
+    nc_kernel_impl(k, "NtQuerySemaphore", NtQuerySemaphore);
+    nc_kernel_impl(k, "KeSetEventBoostPriority", KeSetEventBoostPriority);
+    nc_kernel_impl(k, "KiUnlockDispatcherDatabase", KiUnlockDispatcherDatabase);
+    nc_kernel_impl(k, "KeSetPriorityProcess", KeSetPriorityProcess);
+    nc_kernel_impl(k, "RtlEnterCriticalSectionAndRegion", RtlEnterCriticalSection);
+    nc_kernel_impl(k, "RtlLeaveCriticalSectionAndRegion", RtlLeaveCriticalSection);
+
     g_boot_ns = nc_ke_now_ns();
     clock_boot();
     nc_ke_update_time(k);
