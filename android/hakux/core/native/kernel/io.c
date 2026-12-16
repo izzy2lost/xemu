@@ -1587,6 +1587,110 @@ static uint64_t NtWriteFile(NcKernel *k, NcFrame *f, const uint32_t *a)
     return io_finish(k, nf, a, st, n > 0 ? (uint32_t)n : 0, nf->no_buffering, nf->no_buffering);   /* cached: in the call */
 }
 
+/* NtReadFileScatter / NtWriteFileGather(FileHandle, Event, ApcRoutine,
+ * ApcContext, IoStatusBlock, SegmentArray, Length, ByteOffset): ReadFileScatter
+ * and WriteFileGather, unbuffered overlapped I/O between a file and whole
+ * pages, one FILE_SEGMENT_ELEMENT per page: 4 bytes on the Xbox (a 32-bit
+ * pointer; Windows' are 8), read as 8 the second page's address was 0. Operation Flashpoint: Elite keeps its disc cache on the
+ * cache partition with them, and stopped at boot without them. Done in the
+ * call (reads from the disc or a host file, writes to a host file), and
+ * finished as an unbuffered NtWriteFile is: pending whatever it waits on.
+ * The game reads cached.txt from the disc this way first. */
+static uint64_t scatter_gather(NcKernel *k, const uint32_t *a, bool write)
+{
+    NcFile *nf = file_of(k, a[0]);
+    if (!nf) {
+        return NC_STATUS_INVALID_HANDLE;
+    }
+    const bool readable = nf->kind == F_DISC || (nf->kind == F_HOST && nf->fd >= 0);
+    if (nf->is_dir || !readable || (write && (nf->kind != F_HOST || !handle_can_write(nf, "gather write to")))) {
+        const uint32_t st = write ? STATUS_ACCESS_DENIED : STATUS_INVALID_DEVICE_REQUEST;
+        io_status(k, a[4], st, 0);
+        return st;
+    }
+    const uint32_t len = a[6], pages = (uint32_t)(((uint64_t)len + NC_PAGE - 1) / NC_PAGE);
+    if (!nc_kernel_resident(k, a[5], pages * 4u, false)) {
+        return 0;
+    }
+    /* Every page first: a fault taken here runs the call again from the top. */
+    for (uint32_t i = 0; i < pages; i++) {
+        const uint32_t va = nc_vm_rd32(k->vm, a[5] + i * 4u) & ~(NC_PAGE - 1u);
+        const uint32_t chunk = len - i * NC_PAGE < NC_PAGE ? len - i * NC_PAGE : NC_PAGE;
+        if (!nc_kernel_resident(k, va, chunk, !write)) {
+            return 0;
+        }
+    }
+    uint64_t off = nf->pos;
+    if (a[7]) {
+        const uint64_t o = (uint64_t)nc_vm_rd32(k->vm, a[7]) | ((uint64_t)nc_vm_rd32(k->vm, a[7] + 4) << 32);
+        if (write && o == 0xFFFFFFFFFFFFFFFFull) { /* FILE_WRITE_TO_END_OF_FILE */
+            off = file_size(nf);
+        } else if (o != 0xFFFFFFFFFFFFFFFEull) {   /* FILE_USE_FILE_POINTER_POSITION */
+            off = o;
+        }
+    }
+    uint32_t st = NC_STATUS_SUCCESS, n = 0;
+    if (!write) {
+        const uint64_t size = file_size(nf);
+        if (len && off >= size) {
+            st = STATUS_END_OF_FILE;
+        }
+    } else if (nf->old_path[0]) {
+        const uint64_t size = file_size(nf);
+        if (off > size) {
+            regrow(nf, size, off); /* the gap a write past the end leaves */
+        }
+    }
+    for (uint32_t i = 0; st == NC_STATUS_SUCCESS && n < len; i++) {
+        const uint32_t va = nc_vm_rd32(k->vm, a[5] + i * 4u) & ~(NC_PAGE - 1u);
+        const uint32_t chunk = len - n < NC_PAGE ? len - n : NC_PAGE;
+        if (write) {
+            const ssize_t w = pwrite(nf->fd, nc_vm_host(k->vm, va), chunk, (off_t)(off + n));
+            if (w > 0) {
+                n += (uint32_t)w;
+                nf->wrote = true;
+            }
+            if (w != (ssize_t)chunk) {
+                st = 0xC000007Fu; /* STATUS_DISK_FULL */
+            }
+        } else {
+            const uint64_t size = file_size(nf);
+            const uint32_t r = off + n >= size ? 0 : (uint32_t)(size - off - n < chunk ? size - off - n : chunk);
+            if (!r) {
+                break;      /* the end of the file */
+            }
+            if (!read_file_in_place(k, nf, off + n, va, r)) {
+                nc_log("hakuX-native-io", "scatter read %s +%llx into %08x failed: %s", nf->path,
+                       (unsigned long long)(off + n), va, strerror(errno));
+                st = 0xC000009Cu; /* STATUS_DEVICE_DATA_ERROR */
+                break;
+            }
+            n += r;
+            if (r < chunk) {
+                break;
+            }
+        }
+    }
+    if (g_trace_io) {
+        nc_log("hakuX-native-io", "%s %s +%llx %u (%u pages) -> %08x n=%u", write ? "gather write" : "scatter read",
+               nf->path, (unsigned long long)off, len, pages, st, n);
+    }
+    io_moved(k, nf, a[7], off + n);
+    return io_finish(k, nf, a, st, n, true, true);
+}
+
+static uint64_t NtReadFileScatter(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    (void)f;
+    return scatter_gather(k, a, false);
+}
+
+static uint64_t NtWriteFileGather(NcKernel *k, NcFrame *f, const uint32_t *a)
+{
+    (void)f;
+    return scatter_gather(k, a, true);
+}
+
 /* ---------------------------------------------------------- information */
 
 static uint64_t host_time(time_t t)
@@ -2687,6 +2791,8 @@ void nc_io_register(NcKernel *k)
     nc_kernel_impl(k, "NtOpenFile", NtOpenFile);
     nc_kernel_impl(k, "NtReadFile", NtReadFile);
     nc_kernel_impl(k, "NtWriteFile", NtWriteFile);
+    nc_kernel_impl(k, "NtReadFileScatter", NtReadFileScatter);
+    nc_kernel_impl(k, "NtWriteFileGather", NtWriteFileGather);
     nc_kernel_impl(k, "NtQueryInformationFile", NtQueryInformationFile);
     nc_kernel_impl(k, "NtSetInformationFile", NtSetInformationFile);
     nc_kernel_impl(k, "NtQueryVolumeInformationFile", NtQueryVolumeInformationFile);
