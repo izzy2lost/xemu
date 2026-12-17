@@ -2737,6 +2737,29 @@ static uint32_t texture(unsigned s, bool *unset, bool *lin)
             best = o;
         }
     }
+    /* A linear texture reads its rows at its own pitch: a linear target
+     * there with another pitch lays the memory out differently, and is not
+     * its image while one with its pitch is. Prince of Persia: Warrior Within
+     * decodes each Bink frame on the CPU into its 640 x 480 (pitch 2560)
+     * target's memory and draws it as a texture; a 320 x 240 (pitch 1280)
+     * downsample target over the same memory was bound later, took the
+     * frame's rows at half the pitch, and the movies showed half their rows
+     * interleaved over the top half and streaks under it. */
+    if (best && best->d.pitch && fi && (fi->flags & HLE_FI_LIN)) {
+        const uint32_t tpitch = R(NV097_SET_TEXTURE_CONTROL1 + b) >> 16;
+        PbObj *same = NULL;
+        for (unsigned i = 0; tpitch && best->d.pitch != tpitch && i < g_pd.nobjs; i++) {
+            PbObj *o = &g_pd.objs[i];
+            const HleFmtInfo *oi = o->d.pa == pa && !o->cube && o->d.pitch == tpitch ?
+                                   hle_fmt_info(o->d.xfmt) : NULL;
+            if (oi && !!(oi->flags & HLE_FI_DEPTH) == want_depth && (!same || o->bound > same->bound)) {
+                same = o;
+            }
+        }
+        if (same) {
+            best = same;
+        }
+    }
     /* Tomb Raider: Legend's reflection stage (water) asks for twice the
      * size of its 320 x 224 linear reflection target; a swizzled 128 x 128
      * shadow map shares its base and otherwise wins on bind order (flickering
