@@ -1329,6 +1329,9 @@ add_library(xemu SHARED
   # xemu_core: the linker drops an archive's block drivers nothing calls.
   block_chd.c
   x1box_chd.c
+  # the "x1disc" block driver: CCI/CSO/ZSO and split disc images
+  block_x1disc.c
+  x1box_disc.c
 )
 
 target_compile_definitions(xemu PRIVATE ANDROID __ANDROID__ XBOX CONFIG_SDL CONFIG_OPENGL
@@ -1376,8 +1379,11 @@ find_library(zlib-lib z)
 add_library(x1chd SHARED
   x1box_chd.c
   x1box_chd_jni.c
+  # and of CCI/CSO/ZSO and split images (DiscImageNative.kt)
+  x1box_disc.c
+  x1box_disc_jni.c
 )
-target_link_libraries(x1chd PRIVATE chdr-static)
+target_link_libraries(x1chd PRIVATE chdr-static z)
 target_link_options(x1chd PRIVATE "-Wl,--exclude-libs,ALL")
 
 if(XEMU_XISO_CONVERTER_BUILD_ENABLED)

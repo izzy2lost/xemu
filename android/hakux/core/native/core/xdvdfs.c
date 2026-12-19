@@ -11,6 +11,7 @@
 #include "native/core/xdvdfs.h"
 
 #include "x1box_chd.h"
+#include "x1box_disc.h"
 
 #include <ctype.h>
 #include <fcntl.h>
@@ -48,6 +49,9 @@ struct NcDiscChd {
 
 bool nc_disc_image_read(const NcDisc *d, uint64_t off, void *buf, size_t len)
 {
+    if (d->img) {
+        return x1box_disc_read(d->img, off, buf, len);   /* no lock: it keeps no state */
+    }
     if (!d->chd) {
         return pread_all(d->fd, buf, len, off);
     }
@@ -60,6 +64,9 @@ bool nc_disc_image_read(const NcDisc *d, uint64_t off, void *buf, size_t len)
 uint64_t nc_disc_image_size(const NcDisc *d)
 {
     struct stat st;
+    if (d->img) {
+        return x1box_disc_size(d->img);
+    }
     return d->chd ? x1box_chd_size(d->chd->chd)
                   : fstat(d->fd, &st) == 0 ? (uint64_t)st.st_size : 0;
 }
@@ -94,11 +101,64 @@ static bool open_chd(NcDisc *d)
     return true;
 }
 
+static unsigned g_nlater;
+static int g_later[NC_DISC_MAX_LATER];
+
+void nc_disc_set_later_parts(const int *fds, unsigned n)
+{
+    for (unsigned i = 0; i < g_nlater; i++) {
+        close(g_later[i]);
+    }
+    g_nlater = n < NC_DISC_MAX_LATER ? n : NC_DISC_MAX_LATER;
+    memcpy(g_later, fds, g_nlater * sizeof(int));
+    for (unsigned i = g_nlater; i < n; i++) {
+        close(fds[i]);
+    }
+}
+
+static void close_img(NcDisc *d)
+{
+    x1box_disc_close(d->img);
+    d->img = NULL;
+    for (unsigned i = 0; i < d->nlater; i++) {
+        close(d->later[i]);
+    }
+    d->nlater = 0;
+}
+
+/* CCI/CSO/ZSO, or a split image: read through x1box_disc.c */
+static bool open_img(NcDisc *d)
+{
+    uint8_t head[8];
+    if (!d->nlater && (!pread_all(d->fd, head, sizeof(head), 0) || !x1box_disc_probe(head, sizeof(head)))) {
+        return true;    /* one plain image (or a CHD) */
+    }
+    int fds[X1BOX_DISC_MAX_PARTS];
+    fds[0] = d->fd;
+    memcpy(fds + 1, d->later, d->nlater * sizeof(int));
+    char err[256] = "";
+    d->img = x1box_disc_open_fds(fds, d->nlater + 1, err, sizeof(err));
+    if (!d->img) {
+        nc_log("hakuX-native", "disc: can't open the image: %s", err);
+        return false;
+    }
+    nc_log("hakuX-native", "disc: %s image in %u part(s), %llu bytes", x1box_disc_format(d->img),
+           x1box_disc_parts(d->img), (unsigned long long)x1box_disc_size(d->img));
+    return true;
+}
+
 bool nc_disc_open(NcDisc *d, int fd)
 {
     memset(d, 0, sizeof(*d));
     d->fd = fd;
-    if (!open_chd(d)) {
+    d->nlater = g_nlater;
+    memcpy(d->later, g_later, g_nlater * sizeof(int));
+    g_nlater = 0;
+    if (!open_img(d)) {
+        close_img(d);
+        return false;
+    }
+    if (!d->img && !open_chd(d)) {
         return false;
     }
     for (size_t i = 0; i < sizeof(k_part_offsets) / sizeof(k_part_offsets[0]); i++) {
@@ -118,12 +178,14 @@ bool nc_disc_open(NcDisc *d, int fd)
     }
     nc_log("hakuX-native", "disc: no XDVDFS volume found");
     close_chd(d);   /* the caller closes the descriptor */
+    close_img(d);
     return false;
 }
 
 void nc_disc_close(NcDisc *d)
 {
     close_chd(d);
+    close_img(d);
     if (d->fd >= 0) {
         close(d->fd);
     }

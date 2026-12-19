@@ -356,7 +356,7 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
   private fun gameName(): String =
     discUri?.let { u -> runCatching { androidx.documentfile.provider.DocumentFile.fromSingleUri(this, u)?.name }.getOrNull() ?: u.lastPathSegment }
       ?.substringAfterLast('/')
-      ?.replace(Regex("(\\.xiso)?\\.(iso|chd)$", RegexOption.IGNORE_CASE), "") ?: "Game"
+      ?.replace(Regex("(\\.xiso)?(\\.1)?\\.(iso|chd|cci|cso|zso)$", RegexOption.IGNORE_CASE), "") ?: "Game"
 
   /** The disc, opened in this process: the core reads it by descriptor. */
   private fun openDisc(): String {
@@ -367,7 +367,15 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
       return ""
     }
     return try {
-      "fd:${contentResolver.openFileDescriptor(u, "r")!!.detachFd()}"
+      val first = contentResolver.openFileDescriptor(u, "r")!!.detachFd()
+      /* a split image: the parts after this one, "fd:N+M+..." */
+      val later = ArrayList<Int>()
+      for (part in com.izzy2lost.x1box.DiscParts.laterParts(this, u)) {
+        /* in order: a part that can't be opened ends the list (the core reports a short image) */
+        later.add(runCatching { contentResolver.openFileDescriptor(part, "r")?.detachFd() }.getOrNull() ?: break)
+      }
+      if (later.isNotEmpty()) Log.i(TAG, "split image: ${later.size + 1} parts")
+      (listOf(first) + later).joinToString("+", prefix = "fd:")
     } catch (e: Exception) {
       Log.e(TAG, "can't open $u: ${e.message}")
       "" /* the core reports NC_FATAL_DISC and the dialog goes back */

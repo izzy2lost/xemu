@@ -23,9 +23,16 @@ extern "C" {
 typedef struct NcDiscOverlay NcDiscOverlay;
 typedef struct NcDiscChd NcDiscChd;
 
+typedef struct X1Disc X1Disc;
+
+#define NC_DISC_MAX_LATER 15
+
 typedef struct NcDisc {
     int fd;
     NcDiscChd *chd;        /* a CHD image: what it holds is the disc (x1box_chd.h) */
+    X1Disc *img;           /* CCI/CSO/ZSO or a split image (x1box_disc.h) */
+    unsigned nlater;       /* a split image's parts after fd's, owned */
+    int later[NC_DISC_MAX_LATER];
     uint64_t part_off;     /* byte offset of the game partition in the image */
     uint32_t root_sector;
     uint32_t root_size;
@@ -38,10 +45,15 @@ typedef struct NcDiscFile {
     uint8_t attr;          /* 0x10: directory */
 } NcDiscFile;
 
+/* A split image's parts after the next nc_disc_open's descriptor
+ * (name.2.iso ...), in order: that open takes them over (closes them). */
+void nc_disc_set_later_parts(const int *fds, unsigned n);
+
 bool nc_disc_open(NcDisc *d, int fd);
 void nc_disc_close(NcDisc *d);
 
-/* The disc image, past a CHD's compression: its size, len bytes at off. */
+/* The disc image, past a CHD's or CCI/CSO's compression and a split
+ * image's parts: its size, len bytes at off. */
 uint64_t nc_disc_image_size(const NcDisc *d);
 bool nc_disc_image_read(const NcDisc *d, uint64_t off, void *buf, size_t len);
 

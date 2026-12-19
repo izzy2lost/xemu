@@ -31,6 +31,8 @@
 #include "native/core/irq.h"
 #include "native/core/mods.h"
 #include "native/core/xcheat.h"
+#include "native/core/xdvdfs.h"
+#include "x1box_disc.h"
 #include "native/dev/dev.h"
 #include "native/dev/usb.h"
 #include "native/kernel/kernel.h"
@@ -622,11 +624,36 @@ static void make_hdd(const char *root)
 EXPORT int SDL_main(int argc, char *argv[])
 {
     if (argc < 3) {
-        nc_log("hakuX-app", "usage: <disc path | fd:N> <hdd folder>");
+        nc_log("hakuX-app", "usage: <disc path | fd:N[+M...]> <hdd folder>");
         return 1;
     }
     const char *disc = argv[1];
-    g_disc_fd = !strncmp(disc, "fd:", 3) ? atoi(disc + 3) : open(disc, O_RDONLY | O_CLOEXEC);
+    /* a split image's parts after the first: "fd:N+M+..." from the activity,
+     * or name.2.iso ... beside a path */
+    int later[NC_DISC_MAX_LATER];
+    unsigned nlater = 0;
+    if (!strncmp(disc, "fd:", 3)) {
+        char *p;
+        g_disc_fd = (int)strtol(disc + 3, &p, 10);
+        while (*p == '+' && nlater < NC_DISC_MAX_LATER) {
+            later[nlater++] = (int)strtol(p + 1, &p, 10);
+        }
+    } else {
+        g_disc_fd = open(disc, O_RDONLY | O_CLOEXEC);
+        char *paths[X1BOX_DISC_MAX_PARTS - 1];
+        const unsigned n = g_disc_fd >= 0 ? x1box_disc_later_part_paths(disc, paths) : 0;
+        for (unsigned i = 0; i < n; i++) {
+            const int fd = nlater < NC_DISC_MAX_LATER ? open(paths[i], O_RDONLY | O_CLOEXEC) : -1;
+            if (fd >= 0) {
+                later[nlater++] = fd;
+            }
+            free(paths[i]);
+        }
+    }
+    if (nlater) {
+        nc_log("hakuX-app", "disc: split image, %u more part(s)", nlater);
+        nc_disc_set_later_parts(later, nlater);
+    }
     if (g_disc_fd < 0) {
         /* the boot says so (NC_FATAL_DISC), and the activity goes back */
         nc_log("hakuX-app", "can't open the disc %s", disc);

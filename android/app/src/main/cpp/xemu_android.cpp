@@ -112,6 +112,21 @@ static int g_dvd_fd_rw = -1;
 // always grant one); the drive is then marked readonly=on to match.
 static bool g_dvd_fd_readonly = true;
 
+// A split image's parts after the first (name.2.iso ...), read by the
+// "x1disc" block driver (block_x1disc.c) for the drive's file. Open for the
+// whole run.
+static std::vector<int> g_dvd_later_fds;
+extern "C" void x1box_disc_set_later_parts(const char* filename, const int* fds, unsigned n);
+extern "C" unsigned x1box_disc_later_part_paths(const char* path, char* out[15]);
+
+static void CloseDvdLaterParts() {
+  x1box_disc_set_later_parts(nullptr, nullptr, 0);
+  for (int fd : g_dvd_later_fds) {
+    close(fd);
+  }
+  g_dvd_later_fds.clear();
+}
+
 // Consumed by system/vl.c when it builds the -drive for the disc.
 extern "C" int xemu_android_dvd_fd_is_readonly(void) {
   return g_dvd_fd_readonly ? 1 : 0;
@@ -644,6 +659,63 @@ static int OpenUriAsNativeFd(JNIEnv* env, jobject activity, const std::string& u
   return static_cast<int>(fd);
 }
 
+// MainActivity.discLaterPartUris: a split image's later parts, one URI a line.
+static std::vector<std::string> GetDiscLaterPartUris(JNIEnv* env, jobject activity,
+                                                     const std::string& uriString) {
+  std::vector<std::string> out;
+  jclass activityClass = env->GetObjectClass(activity);
+  jmethodID method = env->GetMethodID(activityClass, "discLaterPartUris",
+                                      "(Ljava/lang/String;)Ljava/lang/String;");
+  if (!method) {
+    env->ExceptionClear();
+    return out;
+  }
+  jstring juri = env->NewStringUTF(uriString.c_str());
+  jstring result = static_cast<jstring>(env->CallObjectMethod(activity, method, juri));
+  env->DeleteLocalRef(juri);
+  if (HasException(env, "discLaterPartUris") || !result) return out;
+  const std::string all = JStringToString(env, result);
+  env->DeleteLocalRef(result);
+  size_t start = 0;
+  while (start < all.size()) {
+    size_t end = all.find('\n', start);
+    if (end == std::string::npos) end = all.size();
+    if (end > start) out.push_back(all.substr(start, end - start));
+    start = end + 1;
+  }
+  return out;
+}
+
+// Opens a split image's later parts and hands them to the block driver.
+static void SetupDvdLaterParts(JNIEnv* env, jobject activity, const std::string& drivePath,
+                               const std::string& dvdPath, const std::string& dvdUri) {
+  CloseDvdLaterParts();
+  if (drivePath == dvdPath && !dvdPath.empty()) {
+    char* paths[15];
+    const unsigned n = x1box_disc_later_part_paths(dvdPath.c_str(), paths);
+    for (unsigned i = 0; i < n; i++) {
+      const int fd = open(paths[i], O_RDONLY | O_CLOEXEC);
+      if (fd >= 0) g_dvd_later_fds.push_back(fd);
+      free(paths[i]);
+      if (fd < 0) break;
+    }
+  } else if (drivePath == "/dev/fdset/0" && !dvdUri.empty()) {
+    for (const std::string& uri : GetDiscLaterPartUris(env, activity, dvdUri)) {
+      const int fd = OpenUriAsNativeFd(env, activity, uri);
+      if (fd < 0) {
+        LogError("Split image: a later part can't be opened");
+        break;
+      }
+      g_dvd_later_fds.push_back(fd);
+    }
+  }
+  if (!g_dvd_later_fds.empty()) {
+    x1box_disc_set_later_parts(drivePath.c_str(), g_dvd_later_fds.data(),
+                               (unsigned)g_dvd_later_fds.size());
+    LogInfoInt("Split image: %d parts", (int)g_dvd_later_fds.size() + 1);
+  }
+}
+
 static bool CopyUriToPath(JNIEnv* env, jobject activity, const std::string& uriString, const std::string& path) {
   if (uriString.empty() || path.empty()) return false;
 
@@ -1094,6 +1166,10 @@ static SetupFiles SyncSetupFiles() {
     }
   }
 
+  if (!out.dvd.empty() && !chihiroGame) {
+    SetupDvdLaterParts(env, activity, out.dvd, dvdPath, dvdUri);
+  }
+
   out.config_path = base + "/xemu.toml";
   int tbSize = GetPrefInt(env, activity, "tcg_tb_size",
                           IsLowMemoryDevice() ? 128 : 256);
@@ -1535,6 +1611,7 @@ extern "C" int xemu_android_main(int argc, char** argv) {
     close(g_dvd_fd_rw);
     g_dvd_fd_rw = -1;
   }
+  CloseDvdLaterParts();
 
   return rc;
 }

@@ -108,7 +108,8 @@ set(NC_CHD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../app/src/main/cpp" CACHE PAT
 set(WITH_SYSTEM_ZLIB ON CACHE BOOL "" FORCE)
 set(CHDR_WANT_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${NC_DEPS}/libchdr" libchdr EXCLUDE_FROM_ALL)
-target_sources(hakux_native PRIVATE "${NC_CHD_DIR}/x1box_chd.c")
+target_sources(hakux_native PRIVATE "${NC_CHD_DIR}/x1box_chd.c"
+                                    "${NC_CHD_DIR}/x1box_disc.c")  # CCI/CSO/ZSO, split images
 target_include_directories(hakux_native PRIVATE "${NC_CHD_DIR}")
 target_link_libraries(hakux_native PRIVATE chdr-static)
 target_compile_options(hakux_native PRIVATE -Wall -Wno-unused-parameter)

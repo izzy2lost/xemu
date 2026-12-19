@@ -3,6 +3,7 @@ package com.izzy2lost.x1box
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -122,8 +123,22 @@ object XbeMetadataReader {
       context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
         FileInputStream(descriptor.fileDescriptor).use { input ->
           val channel = input.channel
-          if (readAt(channel, 0, 8)?.let(ChdNative::isChd) == true) {
+          val head = readAt(channel, 0, 8)
+          val later = DiscParts.laterParts(context, uri)
+          if (head?.let(ChdNative::isChd) == true) {
             ChdNative.open(descriptor)?.use { chd -> block(chd::read) }
+          } else if (later.isNotEmpty() || head?.let(DiscImageNative::isCompressed) == true) {
+            /* CCI/CSO/ZSO, or a split image with its parts after this one */
+            val parts = ArrayList<ParcelFileDescriptor>()
+            try {
+              parts.add(descriptor)
+              for (part in later) {
+                parts.add(context.contentResolver.openFileDescriptor(part, "r") ?: return null)
+              }
+              DiscImageNative.open(parts)?.use { image -> block(image::read) }
+            } finally {
+              parts.drop(1).forEach { runCatching { it.close() } }
+            }
           } else {
             block { position, length -> readAt(channel, position, length) }
           }

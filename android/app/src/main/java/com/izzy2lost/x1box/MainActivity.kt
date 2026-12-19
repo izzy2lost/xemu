@@ -172,6 +172,14 @@ class MainActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
   }
 
+  /**
+   * Called from native code (xemu_android.cpp): a split image's parts after uri's, one URI
+   * a line; empty for anything else.
+   */
+  @androidx.annotation.Keep
+  fun discLaterPartUris(uri: String): String =
+    runCatching { DiscParts.laterParts(this, Uri.parse(uri)).joinToString("\n") }.getOrDefault("")
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     DebugLog.initialize(this)

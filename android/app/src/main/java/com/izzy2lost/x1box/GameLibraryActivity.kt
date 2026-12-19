@@ -94,6 +94,10 @@ class GameLibraryActivity : AppCompatActivity() {
     UNKNOWN_ISO,
     /* A MAME CHD: both cores read the image inside (x1box_chd.c) */
     CHD,
+    /* CCI, CSO or ZSO: both cores read the image inside (x1box_disc.c) */
+    COMPRESSED,
+    /* name.1.iso, name.2.iso ...: listed once, never offered for conversion */
+    SPLIT,
   }
 
   private enum class LibraryViewMode {
@@ -139,7 +143,7 @@ class GameLibraryActivity : AppCompatActivity() {
   private val prefs by lazy { getSharedPreferences("x1box_prefs", MODE_PRIVATE) }
   // "bin" is the Sega Chihiro netboot image: unpacked on first launch and
   // started as a Chihiro (launchGame).
-  private val gameExts = setOf("iso", "xiso", "cso", "cci", "bin", "chd")
+  private val gameExts = setOf("iso", "xiso", "cso", "cci", "zso", "bin", "chd")
   private val titleStopWords = setOf("the", "a", "an", "and", "of", "for", "in", "on", "to")
   private val coverRepoBaseUrl = "https://raw.githubusercontent.com/izzy2lost/X1_Covers/main/"
   private val boxArtCache = ConcurrentHashMap<String, String>()
@@ -2312,11 +2316,28 @@ class GameLibraryActivity : AppCompatActivity() {
         if (!child.isFile || !isSupportedGame(name)) {
           continue
         }
-        val sizeBytes = child.length()
-        val discImageFormat = resolveDiscImageFormat(child.uri, name, sizeBytes, seenDiscFormatKeys)
+        /* A split image is listed once, by its first part, with every part's size */
+        if (DiscParts.isLaterPart(name)) {
+          continue
+        }
+        val laterParts = if (DiscParts.splitIndex(name) == 1) {
+          val byName = files.associateBy { it.name?.lowercase(Locale.ROOT) }
+          DiscParts.laterPartNames(name).map { byName[it.lowercase(Locale.ROOT)] }
+            .takeWhile { it != null }.filterNotNull()
+        } else {
+          emptyList()
+        }
+        val sizeBytes = child.length() + laterParts.sumOf { it.length() }
+        val discImageFormat = if (laterParts.isNotEmpty()) {
+          DiscImageFormat.SPLIT
+        } else {
+          resolveDiscImageFormat(child.uri, name, sizeBytes, seenDiscFormatKeys)
+        }
         val xbe = if (discImageFormat == DiscImageFormat.XISO ||
           discImageFormat == DiscImageFormat.REGULAR_ISO ||
-          discImageFormat == DiscImageFormat.CHD
+          discImageFormat == DiscImageFormat.CHD ||
+          discImageFormat == DiscImageFormat.COMPRESSED ||
+          discImageFormat == DiscImageFormat.SPLIT
         ) {
           xbeMetadataCache.get(child.uri, sizeBytes, seenXbeKeys)
         } else {
@@ -2444,6 +2465,9 @@ class GameLibraryActivity : AppCompatActivity() {
     if (ChdNative.isChdName(lower)) {
       return DiscImageFormat.CHD
     }
+    if (lower.endsWith(".cci") || lower.endsWith(".cso") || lower.endsWith(".zso")) {
+      return DiscImageFormat.COMPRESSED
+    }
     if (!isDiscImageFormatDetectable(lower)) {
       return DiscImageFormat.OTHER
     }
@@ -2549,7 +2573,8 @@ class GameLibraryActivity : AppCompatActivity() {
     return ext.isNotEmpty() && gameExts.contains(ext)
   }
 
-  private fun toGameTitle(fileName: String): String {
+  private fun toGameTitle(name: String): String {
+    val fileName = DiscParts.withoutPartNumber(name)
     val lower = fileName.lowercase(Locale.ROOT)
     val rawTitle = when {
       lower.endsWith(".xiso.iso") -> fileName.dropLast(".xiso.iso".length)
