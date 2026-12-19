@@ -37,6 +37,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <zlib.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 enum { K_RAW, K_CCI, K_CSO, K_ZSO };
 
@@ -275,6 +278,27 @@ static bool block_decode(const Vol *v, uint64_t i, const uint8_t *b, size_t span
                             : inflate_raw(b, span, out, want);
 }
 
+/* A block that does not decode means the image is damaged: some tools write
+ * such images (one Def Jam: Fight for NY CCI had 14 undecodable blocks and
+ * ~400 sectors holding the data from 1024 sectors away). Said once, since a
+ * game retries. */
+static void bad_block(uint64_t b)
+{
+    static int said;
+    if (!said) {
+        said = 1;
+#ifdef __ANDROID__
+        __android_log_print(ANDROID_LOG_ERROR, "x1disc",
+                            "block %llu of the disc image does not decode: the image is damaged; "
+                            "make it again from the original",
+                            (unsigned long long)b);
+#else
+        fprintf(stderr, "x1disc: block %llu does not decode: the image is damaged\n",
+                (unsigned long long)b);
+#endif
+    }
+}
+
 static unsigned seg_of(const Vol *v, uint64_t b)
 {
     unsigned k = 0;
@@ -368,6 +392,7 @@ static bool vol_read(const Vol *v, uint64_t off, uint8_t *out, size_t len)
                 dst = tmp;
             }
             if (end < at || !block_decode(v, b, run + (at - lo), (size_t)(end - at), dst, bsize)) {
+                bad_block(b);
                 ok = false;
                 break;
             }

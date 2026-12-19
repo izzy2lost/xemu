@@ -1383,7 +1383,7 @@ add_library(x1chd SHARED
   x1box_disc.c
   x1box_disc_jni.c
 )
-target_link_libraries(x1chd PRIVATE chdr-static z)
+target_link_libraries(x1chd PRIVATE chdr-static z log)
 target_link_options(x1chd PRIVATE "-Wl,--exclude-libs,ALL")
 
 if(XEMU_XISO_CONVERTER_BUILD_ENABLED)
