@@ -18,7 +18,8 @@ import android.view.InputDevice
  * A controller with two motors gets the Duke's left (heavy) and right (light) on each; one
  * motor gets the stronger. A controller without motors (a handheld's own controls, which
  * Android may report as external, or a clip-on) rumbles the device itself instead: the
- * lowest player's such controller only, so that several don't share it.
+ * lowest player's such controller only, so that several don't share it. Player 1 with no
+ * controller at all (the touch controls) rumbles the device too (as PR #76 asked).
  */
 class HakuxRumble(
   private val context: Context,
@@ -46,12 +47,27 @@ class HakuxRumble(
     }
     // a device that stopped being some player's rumble target goes still
     for (id in sent.keys.toList()) {
-      if (id !in devices && sent[id] != 0) {
+      if (id != TOUCH && id !in devices && sent[id] != 0) {
         InputDevice.getDevice(id)?.let { vibrate(it, 0, 0, true) }
         sent[id] = 0
       }
     }
     val body = devices.keys.firstOrNull { id -> InputDevice.getDevice(id)?.let { !hasMotors(it) } == true }
+    /* player 1 on the touch controls: the device's own motor, unless a controller has it */
+    val touch = mask and 1 != 0 && deviceOf(0) < 0 && body == null
+    if (touch) {
+      val raw = rumbleOf(0)
+      val r = level(raw ushr 16) shl 8 or level(raw and 0xFFFF)
+      val last = sent[TOUCH] ?: 0
+      if (r != last || (r != 0 && now - (sentAt[TOUCH] ?: 0) >= REFRESH_MS)) {
+        sent[TOUCH] = r
+        sentAt[TOUCH] = now
+        vibrateBody(r ushr 8, r and 0xFF)
+      }
+    } else if ((sent[TOUCH] ?: 0) != 0) {
+      vibrateBody(0, 0)
+      sent[TOUCH] = 0
+    }
     for ((id, p) in devices) {
       val raw = rumbleOf(p)
       val r = level(raw ushr 16) shl 8 or level(raw and 0xFFFF)
@@ -65,7 +81,10 @@ class HakuxRumble(
 
   /** Every controller still (the game paused or gone). */
   fun stop() {
-    for ((id, r) in sent) if (r != 0) InputDevice.getDevice(id)?.let { vibrate(it, 0, 0, true) }
+    for ((id, r) in sent) {
+      if (r == 0) continue
+      if (id == TOUCH) vibrateBody(0, 0) else InputDevice.getDevice(id)?.let { vibrate(it, 0, 0, true) }
+    }
     sent.clear()
     sentAt.clear()
   }
@@ -130,6 +149,13 @@ class HakuxRumble(
     return v?.takeIf { it.hasVibrator() }
   }
 
+  private fun vibrateBody(left: Int, right: Int) {
+    try {
+      bodyVibrator()?.let { vibrateOne(it, left, right) }
+    } catch (_: Exception) {
+    }
+  }
+
   /** A controller's rumble (levels): on its motors, or (body) on the device's when it has none. */
   private fun vibrate(d: InputDevice, left: Int, right: Int, body: Boolean) {
     try {
@@ -167,6 +193,8 @@ class HakuxRumble(
 
   companion object {
     private const val PLAYERS = 4
+    /** The key in [sent] of player 1's rumble on the device itself, with no controller. */
+    private const val TOUCH = Int.MIN_VALUE
     /** A vibration lasts a second; it is asked again this often while it lasts. */
     private const val REFRESH_MS = 900L
     /** The level (of 255) from which an on/off motor is on. */
