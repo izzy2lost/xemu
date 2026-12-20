@@ -121,9 +121,7 @@ class GameLibraryActivity : AppCompatActivity() {
 
   private enum class GameContextAction {
     PER_GAME_SETTINGS,
-    CHOOSE_BOX_ART,
-    SET_CUSTOM_COVER,
-    REMOVE_CUSTOM_COVER,
+    CHANGE_COVER,
     COMPRESS_CHD,
     DELETE_GAME,
   }
@@ -706,6 +704,33 @@ class GameLibraryActivity : AppCompatActivity() {
     } finally {
       connection?.disconnect()
     }
+  }
+
+  /*
+   * One entry for a game's cover: a cover from the covers repository by
+   * name, an image from the device, or back to the automatic one.
+   */
+  private fun showCoverOptions(game: GameEntry) {
+    val hasCustomCover = getCustomCoverFile(game).exists()
+    val labels = buildList {
+      add(getString(R.string.library_choose_box_art))
+      add(getString(R.string.library_custom_cover_set_option))
+      if (hasCustomCover) add(getString(R.string.library_custom_cover_remove_option))
+    }
+    MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Xemu_RoundedDialog)
+      .setTitle(R.string.library_change_cover)
+      .setItems(labels.toTypedArray()) { _, which ->
+        when (which) {
+          0 -> showBoxArtPicker(game)
+          1 -> {
+            pendingCustomCoverGame = game
+            pickCustomCover.launch("image/*")
+          }
+          2 -> removeCustomCover(game)
+        }
+      }
+      .setNegativeButton(android.R.string.cancel, null)
+      .show()
   }
 
   /* Picks one of the repository's covers for [game] by name, saved as its custom cover. */
@@ -3523,14 +3548,9 @@ class GameLibraryActivity : AppCompatActivity() {
   }
 
   private fun showGameContextMenu(game: GameEntry) {
-    val hasCustomCover = getCustomCoverFile(game).exists()
     val actions = buildList {
       add(GameContextAction.PER_GAME_SETTINGS)
-      add(GameContextAction.CHOOSE_BOX_ART)
-      add(GameContextAction.SET_CUSTOM_COVER)
-      if (hasCustomCover) {
-        add(GameContextAction.REMOVE_CUSTOM_COVER)
-      }
+      add(GameContextAction.CHANGE_COVER)
       if (canCompressToChd(game)) {
         add(GameContextAction.COMPRESS_CHD)
       }
@@ -3539,9 +3559,7 @@ class GameLibraryActivity : AppCompatActivity() {
     val options = actions.map { action ->
       when (action) {
         GameContextAction.PER_GAME_SETTINGS -> getString(R.string.library_per_game_settings_option)
-        GameContextAction.CHOOSE_BOX_ART -> getString(R.string.library_choose_box_art)
-        GameContextAction.SET_CUSTOM_COVER -> getString(R.string.library_custom_cover_set_option)
-        GameContextAction.REMOVE_CUSTOM_COVER -> getString(R.string.library_custom_cover_remove_option)
+        GameContextAction.CHANGE_COVER -> getString(R.string.library_change_cover)
         GameContextAction.COMPRESS_CHD -> getString(R.string.library_chd_option)
         GameContextAction.DELETE_GAME -> getString(R.string.library_delete_option)
       }
@@ -3571,12 +3589,7 @@ class GameLibraryActivity : AppCompatActivity() {
                     .putExtra(PerGameSettingsActivity.EXTRA_GAME_RELATIVE_PATH, game.relativePath)
                 )
               }
-              GameContextAction.CHOOSE_BOX_ART -> showBoxArtPicker(game)
-              GameContextAction.SET_CUSTOM_COVER -> {
-                pendingCustomCoverGame = game
-                pickCustomCover.launch("image/*")
-              }
-              GameContextAction.REMOVE_CUSTOM_COVER -> removeCustomCover(game)
+              GameContextAction.CHANGE_COVER -> showCoverOptions(game)
               GameContextAction.COMPRESS_CHD -> confirmChdConversion(game)
               GameContextAction.DELETE_GAME -> confirmDeleteGame(game)
             }

@@ -149,7 +149,8 @@
   <string name="library_covers_redownload_action">Download</string>
   <string name="library_covers_redownload_started">Downloading covers…</string>
   <string name="library_covers_list_failed">Couldn\'t fetch the newest cover list; using the one built into the app.</string>
-  <string name="library_choose_box_art">Choose box art</string>
+  <string name="library_change_cover">Change Cover</string>
+  <string name="library_choose_box_art">Search the cover library</string>
   <string name="library_choose_box_art_hint">Search covers</string>
   <string name="library_choose_box_art_failed">Couldn\'t download that cover.</string>
   <string name="settings_graphics_api">Graphics API</string>
@@ -588,8 +589,8 @@
   <string name="snapshot_preview_title">Slot %1$d - %2$s</string>
   <string name="snapshot_thumbnail_desc">Snapshot thumbnail</string>
 
-  <string name="library_custom_cover_set_option">Set Custom Cover</string>
-  <string name="library_custom_cover_remove_option">Remove Custom Cover</string>
+  <string name="library_custom_cover_set_option">Pick an image on this device</string>
+  <string name="library_custom_cover_remove_option">Go back to the automatic cover</string>
   <string name="library_custom_cover_set">Custom cover saved</string>
   <string name="library_custom_cover_removed">Custom cover removed</string>
   <string name="library_custom_cover_failed">Failed to save custom cover</string>
