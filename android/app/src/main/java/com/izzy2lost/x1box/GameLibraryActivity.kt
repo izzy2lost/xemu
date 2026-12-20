@@ -2943,7 +2943,57 @@ class GameLibraryActivity : AppCompatActivity() {
     // The game's core (its per-game override, else the global choice). The
     // hakuX core reads its disc from the intent, a local path as a file:// URI.
     val hakuxDisc = HakuxLaunch.discUri(dvdUri, dvdPath)
-    if (hakuxDisc != null && HakuxLaunch.selectedCore(this) == HakuxLaunch.CORE_HAKUX) {
+    val hakux = hakuxDisc != null && HakuxLaunch.selectedCore(this) == HakuxLaunch.CORE_HAKUX
+
+    // Auto-save on exit: where the player left off last time, offered first.
+    val hakuxKey = if (chihiroDir != null) HakuxLaunch.CHIHIRO_STATE_KEY + chihiroDir.absolutePath else hakuxDisc
+    val auto = when {
+      hakux -> hakuxKey?.let { AutoSave.hakux(this, it) }
+      else -> AutoSave.xemuDiscKey(dvdUri, dvdPath)?.let { AutoSave.xemu(this, it) }
+    }
+    if (auto == null) {
+      startGameCore(dvdUri, dvdPath, chihiroDir, hakuxDisc, hakux, resume = null)
+      return
+    }
+    val resume = if (hakux) {
+      com.izzy2lost.x1box.hakux.HakuxStateStore(this, hakuxKey!!).state(AutoSave.HAKUX_SLOT).absolutePath
+    } else {
+      AutoSave.XEMU_SNAPSHOT
+    }
+    showContinueDialog(game.title, auto,
+      onContinue = { startGameCore(dvdUri, dvdPath, chihiroDir, hakuxDisc, hakux, resume) },
+      onFresh = { startGameCore(dvdUri, dvdPath, chihiroDir, hakuxDisc, hakux, resume = null) },
+    )
+  }
+
+  /** "Pick up where you left off?" with the auto-save's frame and age (AutoSave). */
+  private fun showContinueDialog(title: String, auto: AutoSave.Found, onContinue: () -> Unit, onFresh: () -> Unit) {
+    val content = layoutInflater.inflate(R.layout.dialog_continue, null, false)
+    val thumb = content.findViewById<ImageView>(R.id.continue_thumbnail)
+    val bitmap = auto.thumbnail()
+    if (bitmap != null) thumb.setImageBitmap(bitmap) else thumb.visibility = View.GONE
+    val ago = android.text.format.DateUtils.getRelativeTimeSpanString(
+      auto.savedAt, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS,
+    )
+    content.findViewById<TextView>(R.id.continue_when).text = getString(R.string.auto_save_saved_ago, ago)
+    MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Xemu_RoundedDialog)
+      .setTitle(title)
+      .setView(content)
+      .setPositiveButton(R.string.auto_save_continue) { _, _ -> onContinue() }
+      .setNegativeButton(R.string.auto_save_start_fresh) { _, _ -> onFresh() }
+      .show()
+      // a controller's A picks Continue straight away
+      .getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.requestFocus()
+  }
+
+  /**
+   * The game in its core; [resume] is the auto-save to start into (a hakuX state's path,
+   * or xemu's snapshot name), null to boot fresh.
+   */
+  private fun startGameCore(
+    dvdUri: String?, dvdPath: String?, chihiroDir: File?, hakuxDisc: String?, hakux: Boolean, resume: String?,
+  ) {
+    if (hakux && hakuxDisc != null) {
       // One hard disk for both cores: the image's saves go to the hakuX core's
       // folder first (HakuxHddSync), and come back when it returns.
       HakuxHddSync.async({ HakuxHddSync.exportBeforeRun(this) }) { ok ->
@@ -2952,8 +3002,8 @@ class GameLibraryActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.hakux_sync_failed, Toast.LENGTH_LONG).show()
           }
           if (chihiroDir == null) {
-            HakuxLaunch.launch(this, hakuxDisc)
-          } else if (!HakuxLaunch.launchChihiro(this, chihiroDir)) {
+            HakuxLaunch.launch(this, hakuxDisc, resume)
+          } else if (!HakuxLaunch.launchChihiro(this, chihiroDir, resume)) {
             Toast.makeText(this, getString(R.string.chihiro_unpack_failed, "no .xbe"), Toast.LENGTH_LONG).show()
           }
         }
@@ -2972,24 +3022,27 @@ class GameLibraryActivity : AppCompatActivity() {
       return
     }
 
+    val resumeXemu = resume != null
     // A Chihiro game (its unpacked folder) boots the Chihiro BIOS in xemu.
     if (dvdPath != null && File(dvdPath, "boot.id").isFile) {
-      withChihiroFiles { launchXemu() }
+      withChihiroFiles { launchXemu(resumeXemu) }
       return
     }
-    launchXemu()
+    launchXemu(resumeXemu)
   }
 
   /** MainActivity (:xemu) on the disc in prefs, a hakuX run's saves back in the image first. */
-  private fun launchXemu() {
+  private fun launchXemu(resumeAutoSave: Boolean = false) {
+    val intent = Intent(this, MainActivity::class.java)
+    if (resumeAutoSave) intent.putExtra(MainActivity.EXTRA_AUTO_LOAD_SNAPSHOT_SLOT, AutoSave.XEMU_SLOT)
     if (HakuxHddSync.pending(this)) {
       // a hakuX run's saves go back into the image before xemu opens it
       HakuxHddSync.async({ HakuxHddSync.importAfterRun(this) }) {
-        runOnUiThread { EmulationProcessHandoff.launch(this, Intent(this, MainActivity::class.java)) }
+        runOnUiThread { EmulationProcessHandoff.launch(this, intent) }
       }
       return
     }
-    EmulationProcessHandoff.launch(this, Intent(this, MainActivity::class.java))
+    EmulationProcessHandoff.launch(this, intent)
   }
 
   /** The library strips the extension from the title, so use the file name. */

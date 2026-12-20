@@ -51,6 +51,7 @@ import com.izzy2lost.x1box.OnScreenController
 import com.izzy2lost.x1box.OrientationLocker
 import com.izzy2lost.x1box.PerGameSettingsManager
 import com.izzy2lost.x1box.XboxEepromEditor
+import com.izzy2lost.x1box.AutoSave
 import com.izzy2lost.x1box.R
 import com.izzy2lost.x1box.SystemLink
 import com.izzy2lost.x1box.XbeMetadataReader
@@ -775,8 +776,8 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     }
     val layout = item(R.string.in_game_menu_edit_touch_layout, R.drawable.ic_menu_edit) { startTouchLayoutEditor() }
     val mods = item(R.string.hakux_mods, R.drawable.ic_menu_mods) { showMods() }
-    val exit = item(R.string.in_game_menu_exit_to_library, R.drawable.ic_xemu_grid_view) { exitGame() }
-    val quit = item(R.string.in_game_menu_quit_app, R.drawable.ic_menu_power) { quitApp() }
+    val exit = item(R.string.in_game_menu_exit_to_library, R.drawable.ic_xemu_grid_view) { autoSaveThen(::exitGame) }
+    val quit = item(R.string.in_game_menu_quit_app, R.drawable.ic_menu_power) { autoSaveThen(::quitApp) }
 
     val items = buildList {
       add(resume); add(speed); add(touch)
@@ -1337,7 +1338,7 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
         /* twice within the window, so a stray press doesn't end the game */
         val now = android.os.SystemClock.uptimeMillis()
         if (now - exitHotkeyArmedAt <= HOTKEY_EXIT_CONFIRM_MS) {
-          exitGame()
+          autoSaveThen(::exitGame)
         } else {
           exitHotkeyArmedAt = now
           Toast.makeText(this, R.string.hotkey_exit_confirm, Toast.LENGTH_SHORT).show()
@@ -1417,6 +1418,25 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     )
     finish()
     android.os.Process.killProcess(android.os.Process.myPid())
+  }
+
+  private val sessionStartedAt = android.os.SystemClock.uptimeMillis()
+  private var autoSaveStarted = false
+
+  /**
+   * Auto-save on exit (AutoSave): the game's slot 0 first, then [leave]. Skipped for the
+   * dashboard, titles without savestates, and a session too short to have reached anything.
+   */
+  private fun autoSaveThen(leave: () -> Unit) {
+    if (autoSaveStarted) return
+    val hasGame = chihiroDir != null || discUri != null
+    if (!AutoSave.isEnabled(this) || !hasGame || !nativeStatesAvailable() ||
+      android.os.SystemClock.uptimeMillis() - sessionStartedAt < AUTO_SAVE_MIN_SESSION_MS) {
+      leave()
+      return
+    }
+    autoSaveStarted = true
+    saveStates.autoSave(leave)
   }
 
   /** Out of the app: the game's process ends (its saves go back to the disk the next time the library opens). */
@@ -1581,6 +1601,7 @@ class HakuxCoreActivity : SDLActivity(), InputManager.InputDeviceListener {
     /** Fast-forward's speed: the game's time at this many times real time. */
     private const val FAST_FORWARD_SPEED = 2
     private const val HOTKEY_EXIT_CONFIRM_MS = 2000L
+    private const val AUTO_SAVE_MIN_SESSION_MS = 15_000L
 
     private const val REQUEST_IMPORT_CHEATS = 0x4843
     private const val LAN_EVENT_POLL_MS = 1000L

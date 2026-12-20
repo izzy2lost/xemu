@@ -102,7 +102,7 @@ object CloudStates {
   private fun localSlots(context: Context): Map<String, Map<Int, LocalSlot>> {
     val out = HashMap<String, HashMap<Int, LocalSlot>>()
     for (dir in HakuxStateStore.gameDirs(context)) {
-      for (slot in 1..HakuxStateStore.SLOTS) {
+      for (slot in 0..HakuxStateStore.SLOTS) {   // 0: the auto-save on exit (AutoSave)
         val f = File(dir, "slot$slot.hxs").takeIf { it.isFile } ?: continue
         val tid = titleOf(f) ?: continue
         val slots = out.getOrPut(tid) { HashMap() }

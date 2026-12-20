@@ -730,4 +730,15 @@ Play a game and save, or import a save backup ZIP.</string>
     <item quantity="one">%d save state restored</item>
     <item quantity="other">%d save states restored</item>
   </plurals>
+    <!-- Auto-save on exit (AutoSave) -->
+    <string name="settings_auto_save">Auto-save when leaving a game</string>
+    <string name="settings_auto_save_hint">Saves where you were when you exit, and asks to continue from there the next time you start that game. xemu keeps one auto-save in all; hakuX keeps one per game.</string>
+    <string name="auto_save_saving">Saving where you left off…</string>
+    <string name="auto_save_failed">Auto-save failed: %1$s</string>
+    <string name="auto_save_question">Pick up where you left off?</string>
+    <string name="auto_save_saved_ago">Saved %1$s</string>
+    <string name="auto_save_continue">Continue</string>
+    <string name="auto_save_start_fresh">Start fresh</string>
+    <string name="auto_save_continued">Continuing where you left off</string>
+    <string name="auto_save_continue_failed">Couldn\'t continue from the auto-save: %1$s</string>
 </resources>

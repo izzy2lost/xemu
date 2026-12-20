@@ -52,7 +52,7 @@ class HakuxStateStore(context: Context, gameKey: String) {
   fun delete(slot: Int) {
     state(slot).delete()
     thumb(slot).delete()
-    if (saved().isEmpty()) File(dir, "blobs").deleteRecursively()
+    if (saved().isEmpty() && !state(com.izzy2lost.x1box.AutoSave.HAKUX_SLOT).isFile) File(dir, "blobs").deleteRecursively()
   }
 
   /** One saved state, as the library lists them (HakuxStateStore.all). */
@@ -174,6 +174,31 @@ class HakuxSaveStates(
         }
       }
     }.start()
+  }
+
+  /**
+   * Auto-save on exit (AutoSave): into slot 0, out of the menu's ten, then [done] whether
+   * it saved or not (a game that can't stop now shouldn't keep the player from leaving).
+   */
+  fun autoSave(done: () -> Unit) {
+    store.prepare(gameKey.takeIf { it.isNotEmpty() }, gameName)
+    val slot = com.izzy2lost.x1box.AutoSave.HAKUX_SLOT
+    val progress = busy(activity.getString(R.string.auto_save_saving))
+    captureFrame { frame ->
+      Thread {
+        val err = HakuxCoreActivity.nativeSaveState(store.state(slot).absolutePath)
+        if (err == null && frame != null) {
+          runCatching { store.thumb(slot).outputStream().use { frame.compress(Bitmap.CompressFormat.JPEG, 90, it) } }
+        }
+        activity.runOnUiThread {
+          runCatching { progress.dismiss() }
+          if (err != null) {
+            Toast.makeText(activity, activity.getString(R.string.auto_save_failed, err), Toast.LENGTH_LONG).show()
+          }
+          done()
+        }
+      }.start()
+    }
   }
 
   private fun load(slot: Int) {

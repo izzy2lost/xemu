@@ -1786,6 +1786,10 @@ class SettingsActivity : AppCompatActivity() {
     titles.isChecked = LibraryUi.showTitles(this)
     titles.setOnCheckedChangeListener { _, checked -> LibraryUi.setShowTitles(this, checked) }
 
+    val autoSave = findViewById<MaterialSwitch>(R.id.switch_auto_save)
+    autoSave.isChecked = AutoSave.isEnabled(this)
+    autoSave.setOnCheckedChangeListener { _, checked -> AutoSave.setEnabled(this, checked) }
+
     val themeGroup = findViewById<MaterialButtonToggleGroup>(R.id.toggle_ui_theme)
     themeGroup.check(if (LibraryUi.isOled(this)) R.id.btn_ui_theme_oled else R.id.btn_ui_theme_default)
     themeGroup.addOnButtonCheckedListener { _, id, isChecked ->

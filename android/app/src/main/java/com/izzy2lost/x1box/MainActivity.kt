@@ -45,18 +45,16 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.libsdl.app.SDLActivity
 import org.libsdl.app.SDLSurface
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 class MainActivity : SDLActivity(), InputManager.InputDeviceListener {
   companion object {
     const val EXTRA_AUTO_LOAD_SNAPSHOT_SLOT = "com.izzy2lost.x1box.extra.AUTO_LOAD_SNAPSHOT_SLOT"
-    private const val SNAPSHOT_PREVIEW_HEADER_SIZE = 12
     private const val TOTAL_SNAPSHOT_SLOTS = 10
     private const val TAG = "MainActivity"
     private const val EXIT_WATCHDOG_MS = 8000L
+    private const val AUTO_SAVE_MIN_SESSION_MS = 15_000L
     private const val HOTKEY_EXIT_CONFIRM_MS = 2000L
     /* xemu has no speed control, so no fast forward */
     private val XEMU_HOTKEYS = ControllerHotkeys.Action.entries - ControllerHotkeys.Action.FAST_FORWARD
@@ -186,7 +184,7 @@ class MainActivity : SDLActivity(), InputManager.InputDeviceListener {
     OrientationLocker(this, landscapeOnly = true).enable()
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     val requestedSlot = intent?.getIntExtra(EXTRA_AUTO_LOAD_SNAPSHOT_SLOT, 0) ?: 0
-    if (requestedSlot in 1..TOTAL_SNAPSHOT_SLOTS) {
+    if (requestedSlot in 1..TOTAL_SNAPSHOT_SLOTS || requestedSlot == AutoSave.XEMU_SLOT) {
       startupSnapshotSlot = requestedSlot
     }
     initializeSwipeMenuGesture()
@@ -536,7 +534,10 @@ class MainActivity : SDLActivity(), InputManager.InputDeviceListener {
           if (ok) {
             writeSnapshotTitleFallback(slot)
           }
-          val msg = if (ok) {
+          val msg = if (slot == AutoSave.XEMU_SLOT) {
+            if (ok) getString(R.string.auto_save_continued)
+            else getString(R.string.auto_save_continue_failed, why ?: "")
+          } else if (ok) {
             getString(R.string.snapshot_loaded, slot)
           } else if (!why.isNullOrBlank()) {
             getString(R.string.snapshot_failed_reason, slot, why)
@@ -750,7 +751,7 @@ class MainActivity : SDLActivity(), InputManager.InputDeviceListener {
   private external fun nativeExitEmulation()
   private external fun nativeDumpDiagFrames(numFrames: Int)
 
-  private fun slotName(slot: Int) = "android_slot_$slot"
+  private fun slotName(slot: Int) = if (slot == AutoSave.XEMU_SLOT) AutoSave.XEMU_SNAPSHOT else "android_slot_$slot"
 
   private fun snapshotPreviewDir(): File = File(filesDir, "x1box/snapshots")
 
@@ -855,52 +856,7 @@ class MainActivity : SDLActivity(), InputManager.InputDeviceListener {
 
   private fun decodeSnapshotThumbnail(slot: Int): Bitmap? {
     val sourceFile = resolveSnapshotPreviewFile(slot, "thm") ?: return null
-    val bytes = runCatching { sourceFile.readBytes() }.getOrNull() ?: return null
-    if (bytes.size < SNAPSHOT_PREVIEW_HEADER_SIZE) {
-      return null
-    }
-
-    if (bytes[0] != 'X'.code.toByte() ||
-      bytes[1] != '1'.code.toByte() ||
-      bytes[2] != 'T'.code.toByte() ||
-      bytes[3] != 'H'.code.toByte()) {
-      return null
-    }
-
-    val header = ByteBuffer.wrap(bytes, 4, 8).order(ByteOrder.LITTLE_ENDIAN)
-    val version = header.short.toInt() and 0xFFFF
-    val width = header.short.toInt() and 0xFFFF
-    val height = header.short.toInt() and 0xFFFF
-    val channels = header.short.toInt() and 0xFFFF
-
-    if (version != 1 || channels != 4 || width <= 0 || height <= 0) {
-      return null
-    }
-
-    val pixelBytesLong = width.toLong() * height.toLong() * channels.toLong()
-    if (pixelBytesLong <= 0 || pixelBytesLong > Int.MAX_VALUE) {
-      return null
-    }
-
-    val pixelBytes = pixelBytesLong.toInt()
-    if (bytes.size < SNAPSHOT_PREVIEW_HEADER_SIZE + pixelBytes) {
-      return null
-    }
-
-    val pixels = IntArray(width * height)
-    var src = SNAPSHOT_PREVIEW_HEADER_SIZE
-    for (y in 0 until height) {
-      val dstRow = (height - 1 - y) * width
-      for (x in 0 until width) {
-        val r = bytes[src].toInt() and 0xFF
-        val g = bytes[src + 1].toInt() and 0xFF
-        val b = bytes[src + 2].toInt() and 0xFF
-        pixels[dstRow + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-        src += 4
-      }
-    }
-
-    return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+    return AutoSave.decodeXemuThumbnail(sourceFile)
   }
 
   private fun loadSnapshotSlotPreviews(): List<SnapshotSlotPreview> {
@@ -1243,11 +1199,62 @@ class MainActivity : SDLActivity(), InputManager.InputDeviceListener {
   }
 
   private fun exitToGameLibrary() {
-    requestClose(PendingCloseAction.RETURN_TO_LIBRARY)
+    autoSaveThen { requestClose(PendingCloseAction.RETURN_TO_LIBRARY) }
   }
 
   private fun quitApp() {
-    requestClose(PendingCloseAction.QUIT_APP)
+    autoSaveThen { requestClose(PendingCloseAction.QUIT_APP) }
+  }
+
+  private val sessionStartedAt = SystemClock.uptimeMillis()
+  private var autoSaveStarted = false
+
+  /**
+   * Auto-save on exit (AutoSave): the snapshot "android_auto" first, with the game it
+   * belongs to beside it, then [done]. Skipped for the dashboard and for a session too
+   * short to have reached anything.
+   */
+  private fun autoSaveThen(done: () -> Unit) {
+    if (autoSaveStarted || pendingCloseAction != PendingCloseAction.NONE) return
+    val prefs = getSharedPreferences("x1box_prefs", MODE_PRIVATE)
+    val disc = AutoSave.xemuDiscKey(prefs.getString("dvdUri", null), prefs.getString("dvdPath", null))
+    if (!AutoSave.isEnabled(this) || disc == null ||
+      SystemClock.uptimeMillis() - sessionStartedAt < AUTO_SAVE_MIN_SESSION_MS) {
+      done()
+      return
+    }
+    autoSaveStarted = true
+    nativePauseEmulation()
+    val pad = (20 * resources.displayMetrics.density).toInt()
+    val row = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      setPadding(pad, pad, pad, pad)
+      addView(android.widget.ProgressBar(this@MainActivity))
+      addView(TextView(this@MainActivity).apply {
+        setText(R.string.auto_save_saving)
+        setPadding(pad, 0, 0, 0)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+      })
+    }
+    val progress = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Xemu_RoundedDialog)
+      .setView(row)
+      .setCancelable(false)
+      .show()
+    Thread {
+      val ok = nativeSaveSnapshot(AutoSave.XEMU_SNAPSHOT)
+      val why = if (ok) null else runCatching { nativeLastSnapshotError() }.getOrNull()
+      runOnUiThread {
+        if (ok) {
+          AutoSave.rememberXemuGame(this, disc)
+        } else {
+          AutoSave.forgetXemuGame(this)
+          Toast.makeText(this, getString(R.string.auto_save_failed, why ?: ""), Toast.LENGTH_LONG).show()
+        }
+        runCatching { progress.dismiss() }
+        done()
+      }
+    }.start()
   }
 
   private fun requestClose(action: PendingCloseAction) {
