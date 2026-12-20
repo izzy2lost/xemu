@@ -1345,6 +1345,8 @@ class GameLibraryActivity : AppCompatActivity() {
     Thread {
       loadDiscFormatCacheIfNeeded()
       val games = scanFolderForGames(readyFolderUri)
+      // which disc each title is, so its hakuX states can come down from the cloud
+      com.izzy2lost.x1box.cloud.CloudStates.rememberGames(this, games.map { it.titleId to it.uri.toString() })
       runOnUiThread {
         if (generation != scanGeneration) {
           return@runOnUiThread

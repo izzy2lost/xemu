@@ -144,15 +144,18 @@ object CloudSaves {
     null -> null
   }
 
-  private fun folder(context: Context): CloudFolder? = when (val c = connection(context)) {
-    is Connection.Tree -> DocumentTreeFolder(context.contentResolver, c.uri, SUBFOLDER)
-    is Connection.WebDav -> WebDavFolder(c.url, c.user, decrypt(prefs(context).getString("secret", "") ?: ""), SUBFOLDER)
-    is Connection.Drive -> GoogleDriveFolder(GoogleDrive.token(context, c.email.ifEmpty { null }), SUBFOLDER)
+  private fun folder(context: Context): CloudFolder? = folder(context, SUBFOLDER)
+
+  /** The connection's folder of that name (the saves', or CloudStates' "x1box-states"). */
+  internal fun folder(context: Context, subfolder: String): CloudFolder? = when (val c = connection(context)) {
+    is Connection.Tree -> DocumentTreeFolder(context.contentResolver, c.uri, subfolder)
+    is Connection.WebDav -> WebDavFolder(c.url, c.user, decrypt(prefs(context).getString("secret", "") ?: ""), subfolder)
+    is Connection.Drive -> GoogleDriveFolder(GoogleDrive.token(context, c.email.ifEmpty { null }), subfolder)
     null -> null
   }
 
   /** Separates each connection's bases: a different folder has a different history. */
-  private fun connectionKey(context: Context): String =
+  internal fun connectionKey(context: Context): String =
     sha256Hex((connection(context)?.toString() ?: "").toByteArray()).take(16)
 
   // ---- per-game opt-in ---------------------------------------------------------------------
@@ -429,7 +432,7 @@ object CloudSaves {
       ?.let(::File)?.takeIf { it.isFile } ?: HakuxHddSync.drive(context)
 
   /** A game still running owns the HDD (xemu's process, or hakuX's). */
-  private fun emulatorRunning(context: Context): Boolean {
+  internal fun emulatorRunning(context: Context): Boolean {
     val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     val busy = setOf("${context.packageName}:xemu", "${context.packageName}:hakux")
     return am.runningAppProcesses?.any { it.processName in busy } == true
@@ -502,7 +505,7 @@ object CloudSaves {
     }
   }
 
-  private fun deviceName(): String =
+  internal fun deviceName(): String =
     listOf(Build.MANUFACTURER, Build.MODEL).filter { !it.isNullOrBlank() }.distinct().joinToString(" ").take(80)
 
   private fun fileSha256(f: File): String {

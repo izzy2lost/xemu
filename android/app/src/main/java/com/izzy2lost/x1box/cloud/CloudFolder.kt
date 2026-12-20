@@ -41,6 +41,9 @@ internal interface CloudFolder {
 
   /** A new small file. */
   fun uploadBytes(name: String, bytes: ByteArray)
+
+  /** Removes a file this app made (CloudStates replaces a slot's old versions); gone already is fine. */
+  fun delete(name: String)
 }
 
 private fun InputStream.readLimited(limit: Int): ByteArray {
@@ -139,6 +142,12 @@ internal class DocumentTreeFolder(
   override fun uploadBytes(name: String, bytes: ByteArray) {
     val out = resolver.openOutputStream(create(name), "w") ?: throw IOException("Can't write $name")
     out.use { it.write(bytes) }
+  }
+
+  override fun delete(name: String) {
+    val uri = docs[name] ?: run { names(); docs[name] } ?: return
+    DocumentsContract.deleteDocument(resolver, uri)
+    docs.remove(name)
   }
 }
 
@@ -239,4 +248,10 @@ internal class WebDavFolder(
 
   override fun uploadBytes(name: String, bytes: ByteArray) =
     put(name, bytes.toRequestBody("application/json".toMediaType()))
+
+  override fun delete(name: String) {
+    execute(request(fileUrl(name)).delete().build(), "delete").use {
+      if (!it.isSuccessful && it.code != 404) throw IOException("Can't delete $name: HTTP ${it.code}")
+    }
+  }
 }

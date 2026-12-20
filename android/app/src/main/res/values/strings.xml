@@ -714,4 +714,20 @@ Play a game and save, or import a save backup ZIP.</string>
   <string name="snapshot_cores_note">Snapshots belong to the core that made them: xemu snapshots can\'t load in hakuX, and hakuX snapshots can\'t load in xemu.</string>
   <string name="snapshot_hakux_none">No hakuX snapshots yet. Make one from the in-game menu (Save state) while playing in hakuX.</string>
   <string name="hakux_shader_build">Building shaders %1$d / %2$d</string>
+  <string name="cloud_states_header">hakuX save states</string>
+  <string name="cloud_states_help">Each slot keeps its newest copy. A state is about 15 MB and only loads with the same game image (the same ISO, CHD or CCI file) it was saved from.</string>
+  <string name="cloud_states_auto">Sync save states automatically (Wi-Fi only)</string>
+  <string name="cloud_states_backup">Back up states</string>
+  <string name="cloud_states_restore">Restore states</string>
+  <string name="cloud_states_backing_up">Backing up save states…</string>
+  <string name="cloud_states_restoring">Restoring save states…</string>
+  <string name="cloud_states_unknown_games">Some states are for games not in this device\'s library yet; open the library with them in it, then restore again.</string>
+  <plurals name="cloud_states_uploaded">
+    <item quantity="one">%d save state backed up</item>
+    <item quantity="other">%d save states backed up</item>
+  </plurals>
+  <plurals name="cloud_states_downloaded">
+    <item quantity="one">%d save state restored</item>
+    <item quantity="other">%d save states restored</item>
+  </plurals>
 </resources>

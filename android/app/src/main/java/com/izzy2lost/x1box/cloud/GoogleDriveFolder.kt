@@ -188,6 +188,16 @@ internal class GoogleDriveFolder(
   override fun uploadBytes(name: String, bytes: ByteArray) =
     create(name, bytes.toRequestBody(JSON))
 
+  /* drive.file lets the app delete the files it made */
+  override fun delete(name: String) {
+    val id = ids[name] ?: run { names(); ids[name] } ?: return
+    try {
+      call(Request.Builder().url(files().addPathSegment(id).build()).delete(), "delete $name").close()
+    } catch (_: FileNotFoundException) {
+    }
+    ids.remove(name)
+  }
+
   companion object {
     private const val API = "https://www.googleapis.com/drive/v3"
     private const val UPLOAD = "https://www.googleapis.com/upload/drive/v3"

@@ -10,6 +10,7 @@ import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
 import com.izzy2lost.x1box.cloud.CloudSaves
+import com.izzy2lost.x1box.cloud.CloudStates
 import com.izzy2lost.x1box.cloud.GoogleDrive
 import android.os.Bundle
 import android.text.format.DateFormat
@@ -348,7 +349,7 @@ class SaveManagerActivity : AppCompatActivity() {
         .setPositiveButton(R.string.cloud_saves_connect_ellipsis) { _, _ -> showCloudChoices() }
         .setNegativeButton(R.string.save_manager_close, null)
     } else {
-      builder.setMessage(getString(R.string.cloud_saves_connected, where))
+      builder.setView(cloudStatesView(where))
         .setPositiveButton(R.string.cloud_saves_sync_all) { _, _ ->
           val names = inventory?.titles.orEmpty().associate { it.titleId.lowercase(Locale.ROOT) to it.name }
           syncTitles(CloudSaves.enabledTitles(this).toList(), names)
@@ -442,6 +443,71 @@ class SaveManagerActivity : AppCompatActivity() {
       }
       .setNegativeButton(android.R.string.cancel, null)
       .show()
+  }
+
+  /*
+   * The connected dialog's body: where the saves go, then hakuX's savestates (CloudStates):
+   * their automatic sync, and Back up / Restore now.
+   */
+  private fun cloudStatesView(where: String): View {
+    val dp = resources.displayMetrics.density
+    fun px(v: Int) = (v * dp).toInt()
+    lateinit var dialogView: LinearLayout
+    dialogView = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      setPadding(px(24), px(12), px(24), 0)
+      addView(TextView(context).apply {
+        text = getString(R.string.cloud_saves_connected, where)
+        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+      })
+      addView(TextView(context).apply {
+        text = getString(R.string.cloud_states_header)
+        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
+        setPadding(0, px(20), 0, px(4))
+      })
+      addView(TextView(context).apply {
+        text = getString(R.string.cloud_states_help)
+        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+      })
+      addView(MaterialSwitch(context).apply {
+        text = getString(R.string.cloud_states_auto)
+        isChecked = CloudStates.isAuto(this@SaveManagerActivity)
+        setOnCheckedChangeListener { _, on -> CloudStates.setAuto(this@SaveManagerActivity, on) }
+      })
+      val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+      fun button(label: Int, upload: Boolean) = MaterialButton(
+        context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle,
+      ).apply {
+        text = getString(label)
+        setOnClickListener { syncStates(upload) }
+      }
+      row.addView(button(R.string.cloud_states_backup, true),
+        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = px(4) })
+      row.addView(button(R.string.cloud_states_restore, false),
+        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = px(4) })
+      addView(row)
+    }
+    return dialogView
+  }
+
+  /** Back up (this device's newer states up) or Restore (the cloud's newer states down). */
+  private fun syncStates(upload: Boolean) {
+    Toast.makeText(this, if (upload) R.string.cloud_states_backing_up else R.string.cloud_states_restoring,
+      Toast.LENGTH_SHORT).show()
+    runBusy(
+      work = { CloudStates.sync(this, upload = upload, download = !upload) },
+      done = { result ->
+        val r = result.getOrNull()
+        val msg = when {
+          r == null -> getString(R.string.cloud_saves_sync_failed, result.exceptionOrNull()?.message ?: "?")
+          r.error != null -> getString(R.string.cloud_saves_sync_failed, r.error)
+          upload -> resources.getQuantityString(R.plurals.cloud_states_uploaded, r.uploaded, r.uploaded)
+          else -> resources.getQuantityString(R.plurals.cloud_states_downloaded, r.downloaded, r.downloaded) +
+            if (r.unknownGames > 0) "\n" + getString(R.string.cloud_states_unknown_games) else ""
+        }
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+      },
+    )
   }
 
   /** Syncs [titleIds] now; conflicts are then asked about one at a time. */

@@ -64,6 +64,12 @@ class HakuxStateStore(context: Context, gameKey: String) {
 
     private fun root(context: Context) = File(context.filesDir, "hakux/states")
 
+    /** Every game's state folder (CloudStates). */
+    fun gameDirs(context: Context): List<File> = root(context).listFiles()?.filter { it.isDirectory }.orEmpty()
+
+    /** The state folder of the game [gameKey] (its disc's URI). */
+    fun dirOf(context: Context, gameKey: String) = File(root(context), hash(gameKey))
+
     /** Every game's saved states (those whose game is known), newest first. */
     fun all(context: Context): List<Entry> =
       root(context).listFiles()?.filter { it.isDirectory }?.flatMap { dir ->
