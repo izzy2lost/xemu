@@ -110,6 +110,7 @@ class GameLibraryActivity : AppCompatActivity() {
     PER_GAME_SETTINGS,
     SET_CUSTOM_COVER,
     REMOVE_CUSTOM_COVER,
+    COMPRESS_CHD,
     DELETE_GAME,
   }
 
@@ -1916,9 +1917,10 @@ class GameLibraryActivity : AppCompatActivity() {
         setLoading(false, getString(R.string.library_loading_games))
         updateConvertButtonState()
         if (error == null) {
+          val done = getString(R.string.library_convert_success, outputName)
           Toast.makeText(
             this,
-            getString(R.string.library_convert_success, outputName),
+            if (ChdWriterNative.isAvailable()) "$done\n${getString(R.string.library_chd_hint_after_xiso)}" else done,
             Toast.LENGTH_LONG
           ).show()
           loadGames()
@@ -2017,6 +2019,219 @@ class GameLibraryActivity : AppCompatActivity() {
       }
       inputTemp.delete()
       outputTemp.delete()
+    }
+  }
+
+  /*
+   * CHD (CHDBOY's writer, ChdWriterNative). An XISO holds only the game, so
+   * its CHD is small; a full (Redump) ISO also carries the video partition
+   * and the game partition's filler, which is random data that does not
+   * compress, so its CHD comes out nearly the ISO's size. Those are offered
+   * it only behind a warning that points at XISO first.
+   */
+  private fun canCompressToChd(game: GameEntry): Boolean {
+    return ChdWriterNative.isAvailable() &&
+      (game.discImageFormat == DiscImageFormat.XISO || game.discImageFormat == DiscImageFormat.REGULAR_ISO)
+  }
+
+  private fun buildChdFileName(sourceName: String): String {
+    val lower = sourceName.lowercase(Locale.ROOT)
+    val stem = if (lower.endsWith(".iso")) sourceName.dropLast(4) else sourceName.substringBeforeLast('.')
+    return "$stem.chd"
+  }
+
+  private fun confirmChdConversion(game: GameEntry) {
+    if (isConvertingIso) {
+      Toast.makeText(this, getString(R.string.library_convert_busy), Toast.LENGTH_SHORT).show()
+      return
+    }
+    if (game.discImageFormat == DiscImageFormat.REGULAR_ISO) {
+      val builder = MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Xemu_RoundedDialog)
+        .setTitle(R.string.library_chd_full_iso_title)
+        .setMessage(R.string.library_chd_full_iso_message)
+        .setNeutralButton(R.string.library_chd_anyway) { _, _ -> confirmChdOutput(game) }
+        .setNegativeButton(android.R.string.cancel, null)
+      if (XisoConverterNative.isAvailable()) {
+        builder.setPositiveButton(R.string.library_chd_xiso_first) { _, _ -> confirmIsoConversion(game) }
+      }
+      builder.show()
+      return
+    }
+    confirmChdOutput(game)
+  }
+
+  private fun confirmChdOutput(game: GameEntry) {
+    val folderUri = gamesFolderUri
+    if (folderUri == null) {
+      Toast.makeText(this, getString(R.string.library_no_folder), Toast.LENGTH_SHORT).show()
+      return
+    }
+    if (!hasPersistedWritePermission(folderUri)) {
+      Toast.makeText(this, getString(R.string.library_convert_write_permission), Toast.LENGTH_LONG).show()
+      pickGamesFolder.launch(folderUri)
+      return
+    }
+    val root = DocumentFile.fromTreeUri(this, folderUri)
+    val parent = root?.let { resolveParentDirectory(it, game.relativePath) }
+    if (parent == null) {
+      Toast.makeText(this, getString(R.string.library_convert_resolve_failed), Toast.LENGTH_LONG).show()
+      return
+    }
+    val sourceName = game.relativePath.substringAfterLast('/')
+    val outputName = buildChdFileName(sourceName)
+    val existing = parent.findFile(outputName)
+    if (existing != null && existing.isDirectory) {
+      Toast.makeText(this, getString(R.string.library_convert_create_output_failed), Toast.LENGTH_LONG).show()
+      return
+    }
+
+    val dp = resources.displayMetrics.density
+    val deleteBox = com.google.android.material.checkbox.MaterialCheckBox(this).apply {
+      text = getString(R.string.library_chd_delete_source, sourceName)
+    }
+    val body = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      setPadding((24 * dp).toInt(), (8 * dp).toInt(), (24 * dp).toInt(), 0)
+      addView(TextView(this@GameLibraryActivity).apply {
+        text = getString(R.string.library_chd_confirm_message, outputName)
+      })
+      addView(deleteBox)
+    }
+    MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Xemu_RoundedDialog)
+      .setTitle(R.string.library_chd_confirm_title)
+      .setView(body)
+      .setPositiveButton(R.string.library_chd_action) { _, _ ->
+        val deleteSource = deleteBox.isChecked
+        if (existing != null) {
+          MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Xemu_RoundedDialog)
+            .setTitle(R.string.library_convert_overwrite_title)
+            .setMessage(getString(R.string.library_convert_overwrite_message, outputName))
+            .setPositiveButton(R.string.library_chd_action) { _, _ ->
+              startChdConversion(game, outputName, overwrite = true, deleteSource = deleteSource)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+        } else {
+          startChdConversion(game, outputName, overwrite = false, deleteSource = deleteSource)
+        }
+      }
+      .setNegativeButton(android.R.string.cancel, null)
+      .show()
+  }
+
+  private fun startChdConversion(game: GameEntry, outputName: String, overwrite: Boolean, deleteSource: Boolean) {
+    if (isConvertingIso) {
+      Toast.makeText(this, getString(R.string.library_convert_busy), Toast.LENGTH_SHORT).show()
+      return
+    }
+    isConvertingIso = true
+    updateConvertButtonState()
+    /* A 7 GB image takes minutes: the screen staying on keeps it going. */
+    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    convertProgressBar.progress = 0
+    convertProgressBar.visibility = View.VISIBLE
+    loadingText.text = getString(R.string.library_chd_progress, game.title, 0)
+    loadingText.visibility = View.VISIBLE
+    loadingText.setOnClickListener {
+      MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Xemu_RoundedDialog)
+        .setTitle(R.string.library_chd_stop_title)
+        .setPositiveButton(R.string.library_chd_stop_action) { _, _ -> ChdWriterNative.cancel() }
+        .setNegativeButton(android.R.string.cancel, null)
+        .show()
+    }
+
+    Thread {
+      var outputBytes = 0L
+      val error = runCatching {
+        writeChdInFolder(game, outputName, overwrite, deleteSource) { done, total ->
+          val percent = if (total > 0) ((done * 100) / total).toInt() else 0
+          runOnUiThread {
+            convertProgressBar.progress = percent
+            loadingText.text = getString(R.string.library_chd_progress, game.title, percent)
+          }
+        }.also { outputBytes = it.second }.first
+      }.getOrElse { it.message ?: it.javaClass.simpleName }
+      runOnUiThread {
+        isConvertingIso = false
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        loadingText.setOnClickListener(null)
+        loadingText.isClickable = false
+        convertProgressBar.visibility = View.GONE
+        convertProgressBar.progress = 0
+        setLoading(false, getString(R.string.library_loading_games))
+        updateConvertButtonState()
+        when {
+          error == null -> {
+            val percent = if (game.sizeBytes > 0) ((outputBytes * 100) / game.sizeBytes).toInt() else 0
+            Toast.makeText(
+              this,
+              getString(R.string.library_chd_success, outputName, formatSize(outputBytes), percent),
+              Toast.LENGTH_LONG
+            ).show()
+            loadGames()
+          }
+          error == ChdWriterNative.CANCELLED ->
+            Toast.makeText(this, getString(R.string.library_chd_cancelled), Toast.LENGTH_SHORT).show()
+          else ->
+            Toast.makeText(this, getString(R.string.library_convert_failed, error), Toast.LENGTH_LONG).show()
+        }
+      }
+    }.start()
+  }
+
+  /* Returns (error or null, the CHD's size). Runs off the main thread. */
+  private fun writeChdInFolder(
+    game: GameEntry,
+    outputName: String,
+    overwrite: Boolean,
+    deleteSource: Boolean,
+    onProgress: (Long, Long) -> Unit,
+  ): Pair<String?, Long> {
+    val folderUri = gamesFolderUri ?: return getString(R.string.library_no_folder) to 0L
+    val root = DocumentFile.fromTreeUri(this, folderUri)
+      ?: return getString(R.string.library_convert_resolve_failed) to 0L
+    val parent = resolveParentDirectory(root, game.relativePath)
+      ?: return getString(R.string.library_convert_resolve_failed) to 0L
+
+    val existing = parent.findFile(outputName)
+    if (existing != null) {
+      if (!overwrite) {
+        return getString(R.string.library_convert_overwrite_message, outputName) to 0L
+      }
+      if (!existing.delete()) {
+        return getString(R.string.library_convert_create_output_failed) to 0L
+      }
+    }
+    val outputDoc = parent.createFile("application/octet-stream", outputName)
+      ?: return getString(R.string.library_convert_create_output_failed) to 0L
+
+    var success = false
+    try {
+      val source = contentResolver.openFileDescriptor(game.uri, "r")
+        ?: return getString(R.string.library_chd_open_failed) to 0L
+      val destination = runCatching { contentResolver.openFileDescriptor(outputDoc.uri, "rw") }.getOrNull()
+      if (destination == null) {
+        source.close()
+        return getString(R.string.library_convert_create_output_failed) to 0L
+      }
+      val error = ChdWriterNative.convert(source, destination, game.title) { done, total -> onProgress(done, total) }
+      if (error != null) {
+        return error to 0L
+      }
+      success = true
+      val size = outputDoc.length()
+      if (deleteSource) {
+        val sourceName = game.relativePath.substringAfterLast('/')
+        val sourceDoc = parent.findFile(sourceName)
+        if (sourceDoc != null && sourceDoc.isFile && sourceDoc.uri != outputDoc.uri) {
+          runCatching { sourceDoc.delete() }
+        }
+      }
+      return null to size
+    } finally {
+      if (!success) {
+        runCatching { outputDoc.delete() }
+      }
     }
   }
 
@@ -2794,6 +3009,9 @@ class GameLibraryActivity : AppCompatActivity() {
       if (hasCustomCover) {
         add(GameContextAction.REMOVE_CUSTOM_COVER)
       }
+      if (canCompressToChd(game)) {
+        add(GameContextAction.COMPRESS_CHD)
+      }
       add(GameContextAction.DELETE_GAME)
     }
     val options = actions.map { action ->
@@ -2801,6 +3019,7 @@ class GameLibraryActivity : AppCompatActivity() {
         GameContextAction.PER_GAME_SETTINGS -> getString(R.string.library_per_game_settings_option)
         GameContextAction.SET_CUSTOM_COVER -> getString(R.string.library_custom_cover_set_option)
         GameContextAction.REMOVE_CUSTOM_COVER -> getString(R.string.library_custom_cover_remove_option)
+        GameContextAction.COMPRESS_CHD -> getString(R.string.library_chd_option)
         GameContextAction.DELETE_GAME -> getString(R.string.library_delete_option)
       }
     }.toTypedArray()
@@ -2834,6 +3053,7 @@ class GameLibraryActivity : AppCompatActivity() {
                 pickCustomCover.launch("image/*")
               }
               GameContextAction.REMOVE_CUSTOM_COVER -> removeCustomCover(game)
+              GameContextAction.COMPRESS_CHD -> confirmChdConversion(game)
               GameContextAction.DELETE_GAME -> confirmDeleteGame(game)
             }
           }

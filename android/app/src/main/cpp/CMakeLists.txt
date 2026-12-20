@@ -213,6 +213,40 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(nv2a_vsh_cpu)
 
+# --- zstd, whole (the game library's CHD writer: x1box_chdw_jni.cpp) ---
+# libchdr bundles only zstd's decoder, as a target named zstd it builds when
+# none exists. Defining the full library under that name first gives
+# libchdr this one, so the reader and the writer share a single zstd. The
+# same release libchdr bundles.
+FetchContent_Declare(
+  zstd_src
+  GIT_REPOSITORY "https://github.com/facebook/zstd.git"
+  GIT_TAG "v1.5.7"
+  GIT_SHALLOW TRUE
+)
+FetchContent_GetProperties(zstd_src)
+if(NOT zstd_src_POPULATED)
+  if(POLICY CMP0169)
+    cmake_policy(PUSH)
+    cmake_policy(SET CMP0169 OLD)
+  endif()
+  FetchContent_Populate(zstd_src)
+  if(POLICY CMP0169)
+    cmake_policy(POP)
+  endif()
+endif()
+file(GLOB X1BOX_ZSTD_SOURCES
+  "${zstd_src_SOURCE_DIR}/lib/common/*.c"
+  "${zstd_src_SOURCE_DIR}/lib/compress/*.c"
+  "${zstd_src_SOURCE_DIR}/lib/decompress/*.c"
+)
+add_library(zstd STATIC ${X1BOX_ZSTD_SOURCES})
+target_include_directories(zstd PUBLIC "${zstd_src_SOURCE_DIR}/lib")
+# The decoder's x86-64 Huffman loop is a .S with no arm64 version.
+target_compile_definitions(zstd PRIVATE ZSTD_DISABLE_ASM)
+target_compile_options(zstd PRIVATE -O3 -fvisibility=hidden)
+set_target_properties(zstd PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # --- libchdr (MAME CHD disc images: x1box_chd.c) ---
 # The same revision as android/hakux/build-core.sh: both cores read CHDs.
 set(LIBCHDR_GIT_REV "47d794151b2b64f6aba60304e6480f4f5a2bc24b")
@@ -1382,8 +1416,27 @@ add_library(x1chd SHARED
   # and of CCI/CSO/ZSO and split images (DiscImageNative.kt)
   x1box_disc.c
   x1box_disc_jni.c
+  # and the CHD writer (ChdWriterNative.kt): CHDBOY's encoder
+  chdboy/sha1.c
+  chdboy/fd_registry.cpp
+  chdboy/io.cpp
+  chdboy/toc.cpp
+  chdboy/cd_source.cpp
+  chdboy/chd_write.cpp
+  x1box_chdw_jni.cpp
 )
-target_link_libraries(x1chd PRIVATE chdr-static z log)
+target_include_directories(x1chd PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${libchdr_SOURCE_DIR}/include")
+target_compile_features(x1chd PRIVATE cxx_std_17)
+# chdboy: -O3 whatever the variant (a debug build must not crawl through a
+# 7 GB image); WANT_*: the ecc_* declarations in libchdr's cdrom.h its CD
+# codec needs.
+set_source_files_properties(
+  chdboy/sha1.c chdboy/fd_registry.cpp chdboy/io.cpp chdboy/toc.cpp
+  chdboy/cd_source.cpp chdboy/chd_write.cpp
+  PROPERTIES COMPILE_OPTIONS "-O3;-fno-strict-aliasing"
+  COMPILE_DEFINITIONS "WANT_RAW_DATA_SECTOR=1;WANT_SUBCODE=1;_FILE_OFFSET_BITS=64"
+)
+target_link_libraries(x1chd PRIVATE chdr-static zstd z log)
 target_link_options(x1chd PRIVATE "-Wl,--exclude-libs,ALL")
 
 if(XEMU_XISO_CONVERTER_BUILD_ENABLED)
