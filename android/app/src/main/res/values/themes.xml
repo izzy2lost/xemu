@@ -108,6 +108,17 @@
     don't produce pinched "bowtie" geometry when Material zeroes the inner
     corners. Standalone action buttons can opt into the pill variant below.
   -->
+  <!-- An action on the library's compact header bar. -->
+  <style name="Widget.Xemu.LibraryCompactButton" parent="">
+    <item name="android:layout_width">40dp</item>
+    <item name="android:layout_height">40dp</item>
+    <item name="android:layout_marginStart">2dp</item>
+    <item name="android:padding">8dp</item>
+    <item name="android:scaleType">fitCenter</item>
+    <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+    <item name="tint">@color/game_library_top_button_content</item>
+  </style>
+
   <style name="Widget.Xemu.Button.Outlined" parent="Widget.Material3.Button.OutlinedButton">
     <item name="android:minHeight">52dp</item>
     <item name="android:paddingStart">24dp</item>

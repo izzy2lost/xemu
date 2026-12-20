@@ -111,6 +111,7 @@ class SaveManagerActivity : AppCompatActivity() {
     super.onCreate(savedInstanceState)
     OrientationLocker(this).enable()
     setContentView(R.layout.activity_save_manager)
+    LibraryUi.applyTheme(this)
     EdgeToEdgeHelper.enable(this)
     EdgeToEdgeHelper.applySystemBarPadding(findViewById(R.id.save_manager_root))
 

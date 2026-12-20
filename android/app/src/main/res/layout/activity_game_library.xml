@@ -31,6 +31,7 @@
       android:orientation="vertical">
 
       <com.google.android.material.card.MaterialCardView
+        android:id="@+id/library_card"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         app:cardBackgroundColor="@color/xemu_surface"
@@ -40,12 +41,90 @@
         app:strokeWidth="2dp">
 
         <LinearLayout
+          android:id="@+id/library_card_content"
           android:layout_width="match_parent"
           android:layout_height="wrap_content"
           android:orientation="vertical"
           android:padding="24dp">
 
+          <!--
+            Compact header (LibraryUi.isCompact): every action on one bar, for
+            short screens. GameLibraryActivity shows this or the three rows
+            of the full header below.
+          -->
           <LinearLayout
+            android:id="@+id/library_header_compact"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+              android:id="@+id/library_compact_title"
+              android:layout_width="wrap_content"
+              android:layout_height="wrap_content"
+              android:layout_marginEnd="4dp"
+              android:maxLines="1"
+              android:text="@string/library_title"
+              android:textAppearance="@style/TextAppearance.Material3.TitleLarge" />
+
+            <View
+              android:layout_width="0dp"
+              android:layout_height="0dp"
+              android:layout_weight="1" />
+
+            <ImageButton
+              android:id="@+id/btn_compact_dashboard"
+              style="@style/Widget.Xemu.LibraryCompactButton"
+              android:contentDescription="@string/library_boot_dashboard"
+              android:src="@drawable/ic_xemu_play" />
+
+            <ImageButton
+              android:id="@+id/btn_compact_snapshots"
+              style="@style/Widget.Xemu.LibraryCompactButton"
+              android:contentDescription="@string/library_snapshots"
+              android:src="@drawable/ic_xemu_history" />
+
+            <ImageButton
+              android:id="@+id/btn_compact_search"
+              style="@style/Widget.Xemu.LibraryCompactButton"
+              android:contentDescription="@string/library_search"
+              android:src="@drawable/ic_xemu_search" />
+
+            <ImageButton
+              android:id="@+id/btn_compact_view"
+              style="@style/Widget.Xemu.LibraryCompactButton"
+              android:contentDescription="@string/library_view_mode_cycle"
+              android:src="@drawable/ic_xemu_view_list" />
+
+            <ImageButton
+              android:id="@+id/btn_compact_refresh"
+              style="@style/Widget.Xemu.LibraryCompactButton"
+              android:contentDescription="@string/library_refresh"
+              android:src="@drawable/ic_xemu_refresh" />
+
+            <ImageButton
+              android:id="@+id/btn_compact_saves"
+              style="@style/Widget.Xemu.LibraryCompactButton"
+              android:contentDescription="@string/save_manager_open"
+              android:src="@drawable/ic_xemu_hard_drive" />
+
+            <ImageButton
+              android:id="@+id/btn_compact_settings"
+              style="@style/Widget.Xemu.LibraryCompactButton"
+              android:contentDescription="@string/library_settings"
+              android:src="@drawable/ic_xemu_settings" />
+
+            <ImageButton
+              android:id="@+id/btn_compact_about"
+              style="@style/Widget.Xemu.LibraryCompactButton"
+              android:contentDescription="@string/library_about_button_desc"
+              android:src="@drawable/ic_xemu_info" />
+          </LinearLayout>
+
+          <LinearLayout
+            android:id="@+id/library_header_title_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
@@ -72,6 +151,17 @@
               android:layout_width="0dp"
               android:layout_height="0dp"
               android:layout_weight="1" />
+
+            <ImageButton
+              android:id="@+id/btn_library_search"
+              android:layout_width="40dp"
+              android:layout_height="40dp"
+              android:layout_marginEnd="4dp"
+              android:background="?attr/selectableItemBackgroundBorderless"
+              android:contentDescription="@string/library_search"
+              android:padding="6dp"
+              android:src="@drawable/ic_xemu_search"
+              app:tint="@color/game_library_top_button_content" />
 
             <ImageButton
               android:id="@+id/btn_library_refresh"
@@ -115,6 +205,7 @@
 
           <!-- Dashboard + Snapshots -->
           <LinearLayout
+            android:id="@+id/library_header_actions_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
@@ -150,6 +241,7 @@
 
           <!-- Hint + view mode buttons on one row -->
           <LinearLayout
+            android:id="@+id/library_header_hint_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
@@ -231,7 +323,65 @@
               app:iconTint="@color/game_library_view_toggle_content" />
           </LinearLayout>
 
+          <!-- Search (GameLibraryActivity.openSearch): filters the games as you type. -->
           <LinearLayout
+            android:id="@+id/library_search_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/setup_wizard_path_background"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="4dp"
+            android:paddingBottom="2dp"
+            android:visibility="gone">
+
+            <ImageView
+              android:layout_width="20dp"
+              android:layout_height="20dp"
+              android:contentDescription="@null"
+              android:src="@drawable/ic_xemu_search"
+              app:tint="@color/xemu_text_muted" />
+
+            <EditText
+              android:id="@+id/library_search_field"
+              android:layout_width="0dp"
+              android:layout_height="wrap_content"
+              android:layout_marginStart="8dp"
+              android:layout_weight="1"
+              android:background="@android:color/transparent"
+              android:hint="@string/library_search_hint"
+              android:imeOptions="actionSearch|flagNoExtractUi"
+              android:importantForAutofill="no"
+              android:inputType="text"
+              android:maxLines="1"
+              android:minHeight="44dp"
+              android:textColor="@color/xemu_text"
+              android:textColorHint="@color/xemu_text_muted" />
+
+            <TextView
+              android:id="@+id/library_search_count"
+              android:layout_width="wrap_content"
+              android:layout_height="wrap_content"
+              android:layout_marginStart="6dp"
+              android:textAppearance="@style/TextAppearance.Material3.LabelSmall"
+              android:textColor="@color/xemu_text_muted" />
+
+            <ImageButton
+              android:id="@+id/btn_library_search_close"
+              android:layout_width="40dp"
+              android:layout_height="40dp"
+              android:background="?attr/selectableItemBackgroundBorderless"
+              android:contentDescription="@string/library_search_clear"
+              android:padding="8dp"
+              android:src="@drawable/ic_xemu_close"
+              app:tint="@color/game_library_top_button_content" />
+          </LinearLayout>
+
+          <LinearLayout
+            android:id="@+id/library_loading_row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"

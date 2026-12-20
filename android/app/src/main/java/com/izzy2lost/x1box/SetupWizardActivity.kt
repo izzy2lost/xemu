@@ -192,6 +192,7 @@ class SetupWizardActivity : AppCompatActivity() {
     }
 
     setContentView(R.layout.activity_setup_wizard)
+    LibraryUi.applyTheme(this)
     EdgeToEdgeHelper.enable(this)
     EdgeToEdgeHelper.applySystemBarPadding(findViewById(R.id.setup_scroll))
 

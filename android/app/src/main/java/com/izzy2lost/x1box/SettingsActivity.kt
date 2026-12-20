@@ -417,6 +417,7 @@ class SettingsActivity : AppCompatActivity() {
     applySettingsMigrationV2()
     applySettingsMigrationV3()
     setContentView(R.layout.activity_settings)
+    LibraryUi.applyTheme(this)
     EdgeToEdgeHelper.enable(this)
     EdgeToEdgeHelper.applySystemBarPadding(findViewById(R.id.settings_scroll))
 
@@ -497,6 +498,8 @@ class SettingsActivity : AppCompatActivity() {
     switchEeprom1080i = findViewById(R.id.switch_eeprom_1080i)
 
     updateEmulatorFilesActionState()
+
+    bindLibraryOptions()
 
     // Load current values
     if (HakuxLaunch.globalCore(prefs) == HakuxLaunch.CORE_HAKUX) {
@@ -1758,6 +1761,43 @@ class SettingsActivity : AppCompatActivity() {
   }
 
   /** The core picked on this screen (saved or not): Insignia's steps follow it. */
+  /** The library's layout, names under covers and theme: saved on change, not by Save. */
+  private fun bindLibraryOptions() {
+    val layoutGroup = findViewById<MaterialButtonToggleGroup>(R.id.toggle_library_layout)
+    layoutGroup.check(
+      when (LibraryUi.layout(this)) {
+        LibraryUi.LAYOUT_COMPACT -> R.id.btn_library_layout_compact
+        LibraryUi.LAYOUT_FULL -> R.id.btn_library_layout_full
+        else -> R.id.btn_library_layout_auto
+      }
+    )
+    layoutGroup.addOnButtonCheckedListener { _, id, isChecked ->
+      if (!isChecked) return@addOnButtonCheckedListener
+      LibraryUi.setLayout(
+        this,
+        when (id) {
+          R.id.btn_library_layout_compact -> LibraryUi.LAYOUT_COMPACT
+          R.id.btn_library_layout_full -> LibraryUi.LAYOUT_FULL
+          else -> LibraryUi.LAYOUT_AUTO
+        },
+      )
+    }
+    val titles = findViewById<MaterialSwitch>(R.id.switch_library_titles)
+    titles.isChecked = LibraryUi.showTitles(this)
+    titles.setOnCheckedChangeListener { _, checked -> LibraryUi.setShowTitles(this, checked) }
+
+    val themeGroup = findViewById<MaterialButtonToggleGroup>(R.id.toggle_ui_theme)
+    themeGroup.check(if (LibraryUi.isOled(this)) R.id.btn_ui_theme_oled else R.id.btn_ui_theme_default)
+    themeGroup.addOnButtonCheckedListener { _, id, isChecked ->
+      if (!isChecked) return@addOnButtonCheckedListener
+      val theme = if (id == R.id.btn_ui_theme_oled) LibraryUi.THEME_OLED else LibraryUi.THEME_DEFAULT
+      if (theme == LibraryUi.theme(this)) return@addOnButtonCheckedListener
+      LibraryUi.setTheme(this, theme)
+      // the default colours come back only from a fresh inflate
+      recreate()
+    }
+  }
+
   private fun hakuxSelected(): Boolean = toggleCore.checkedButtonId == R.id.btn_core_hakux
 
   /**

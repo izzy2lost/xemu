@@ -232,6 +232,7 @@ class PerGameSettingsActivity : AppCompatActivity() {
     super.onCreate(savedInstanceState)
     OrientationLocker(this).enable()
     setContentView(R.layout.activity_per_game_settings)
+    LibraryUi.applyTheme(this)
     EdgeToEdgeHelper.enable(this)
     EdgeToEdgeHelper.applySystemBarPadding(findViewById(R.id.per_game_settings_scroll))
 

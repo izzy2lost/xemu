@@ -140,7 +140,7 @@ object ControllerRemap {
     activity: Activity,
     hotkeyActions: List<ControllerHotkeys.Action>,
     onChanged: (Map<XboxInput, Source>) -> Unit,
-    onHotkeysChanged: (Map<ControllerHotkeys.Action, List<Source>>) -> Unit,
+    onHotkeysChanged: (Map<ControllerHotkeys.Action, List<Int>>) -> Unit,
     onDismiss: () -> Unit,
   ) {
     val map = load(activity)
@@ -242,25 +242,25 @@ object ControllerRemap {
    * buttons, taken when the last one is let go. [onPicked] gets an empty list
    * for Clear.
    */
-  private fun showComboCaptureDialog(activity: Activity, label: String, onPicked: (List<Source>) -> Unit) {
+  private fun showComboCaptureDialog(activity: Activity, label: String, onPicked: (List<Int>) -> Unit) {
     lateinit var dialog: AlertDialog
     var done = false
-    val held = HashSet<Source>()
-    val combo = mutableListOf<Source>()
+    val held = HashSet<Int>()
+    val combo = mutableListOf<Int>()
 
-    fun finish(result: List<Source>) {
+    fun finish(result: List<Int>) {
       if (done) return
       done = true
       onPicked(result)
       dialog.dismiss()
     }
-    fun press(source: Source) {
+    fun press(source: Int) {
       if (held.add(source) && source !in combo && combo.size < ControllerHotkeys.MAX_BUTTONS) {
         combo += source
         dialog.setMessage(ControllerHotkeys.label(combo))
       }
     }
-    fun release(source: Source) {
+    fun release(source: Int) {
       if (held.remove(source) && held.isEmpty() && combo.isNotEmpty()) finish(combo.toList())
     }
 
@@ -275,7 +275,7 @@ object ControllerRemap {
     dialog.setOnKeyListener { _, keyCode, event ->
       if (!isGamepadEvent(event)) return@setOnKeyListener false
       if (!done) {
-        Source.fromKeyCode(keyCode)?.let { source ->
+        ControllerHotkeys.bindCode(keyCode)?.let { source ->
           when (event.action) {
             KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) press(source)
             KeyEvent.ACTION_UP -> release(source)
@@ -298,10 +298,10 @@ object ControllerRemap {
           event.getAxisValue(MotionEvent.AXIS_GAS)
         )
         if (!done) {
-          if (left > ControllerHotkeys.TRIGGER_PRESS) press(Source.LEFT_TRIGGER)
-          else if (left < ControllerHotkeys.TRIGGER_RELEASE) release(Source.LEFT_TRIGGER)
-          if (right > ControllerHotkeys.TRIGGER_PRESS) press(Source.RIGHT_TRIGGER)
-          else if (right < ControllerHotkeys.TRIGGER_RELEASE) release(Source.RIGHT_TRIGGER)
+          if (left > ControllerHotkeys.TRIGGER_PRESS) press(Source.LEFT_TRIGGER.sdlCode)
+          else if (left < ControllerHotkeys.TRIGGER_RELEASE) release(Source.LEFT_TRIGGER.sdlCode)
+          if (right > ControllerHotkeys.TRIGGER_PRESS) press(Source.RIGHT_TRIGGER.sdlCode)
+          else if (right < ControllerHotkeys.TRIGGER_RELEASE) release(Source.RIGHT_TRIGGER.sdlCode)
         }
         true
       }
@@ -335,7 +335,18 @@ object ControllerRemap {
     dialog.setOnKeyListener { _, keyCode, event ->
       if (!isGamepadEvent(event)) return@setOnKeyListener false
       if (event.action == KeyEvent.ACTION_UP && !done) {
-        Source.fromKeyCode(keyCode)?.let { pick(it) }
+        val source = Source.fromKeyCode(keyCode)
+        if (source != null) {
+          pick(source)
+        } else if (ControllerHotkeys.bindCode(keyCode) != null) {
+          // a handheld's extra button: the game can't see it, a hotkey can
+          dialog.setMessage(
+            activity.getString(
+              R.string.remap_capture_hotkey_only,
+              ControllerHotkeys.codeLabel(ControllerHotkeys.RAW_KEY + keyCode),
+            )
+          )
+        }
       }
       true
     }
