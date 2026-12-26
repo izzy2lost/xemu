@@ -460,6 +460,15 @@ class SaveManagerActivity : AppCompatActivity() {
         text = getString(R.string.cloud_saves_connected, where)
         setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
       })
+      addView(MaterialSwitch(context).apply {
+        text = getString(R.string.cloud_saves_frontend_sync)
+        isChecked = CloudSaves.syncBeforeFrontendLaunch(this@SaveManagerActivity)
+        setOnCheckedChangeListener { _, on -> CloudSaves.setSyncBeforeFrontendLaunch(this@SaveManagerActivity, on) }
+      })
+      addView(TextView(context).apply {
+        text = getString(R.string.cloud_saves_frontend_sync_help)
+        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+      })
       addView(TextView(context).apply {
         text = getString(R.string.cloud_states_header)
         setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
@@ -487,7 +496,7 @@ class SaveManagerActivity : AppCompatActivity() {
         LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = px(4) })
       addView(row)
     }
-    return dialogView
+    return android.widget.ScrollView(this).apply { addView(dialogView) }
   }
 
   /** Back up (this device's newer states up) or Restore (the cloud's newer states down). */

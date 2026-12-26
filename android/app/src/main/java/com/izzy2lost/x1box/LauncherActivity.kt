@@ -5,12 +5,17 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.izzy2lost.x1box.cloud.CloudSaves
 import java.io.File
 
 class LauncherActivity : Activity() {
   companion object {
     private const val TAG = "LauncherActivity"
   }
+
+  private var frontendLaunchPending = false
+  @Volatile private var frontendLaunchCancelled = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -129,29 +134,11 @@ class LauncherActivity : Activity() {
 
       // The game's core, as from the library (GameLibraryActivity.startGame).
       val hakuxDisc = HakuxLaunch.discUri(frontendLaunch.dvdUri?.toString(), frontendLaunch.dvdPath)
-      if (hakuxDisc != null && HakuxLaunch.selectedCore(this) == HakuxLaunch.CORE_HAKUX) {
-        DebugLog.i(TAG) { "Frontend launch resolved via ${frontendLaunch.source} (hakuX)" }
-        HakuxHddSync.async({ HakuxHddSync.exportBeforeRun(this) }) { ok ->
-          runOnUiThread {
-            if (!ok) {
-              Toast.makeText(this, R.string.hakux_sync_failed, Toast.LENGTH_LONG).show()
-            }
-            HakuxLaunch.launch(this, hakuxDisc)
-          }
+      val useHakux = hakuxDisc != null && HakuxLaunch.selectedCore(this) == HakuxLaunch.CORE_HAKUX
+      if (useHakux || hasXemuFiles) {
+        prepareFrontendLaunch(frontendLaunch) {
+          launchFrontendGame(frontendLaunch, if (useHakux) hakuxDisc else null)
         }
-        return
-      }
-
-      if (hasXemuFiles) {
-        DebugLog.i(TAG) { "Frontend launch resolved via ${frontendLaunch.source}" }
-        if (HakuxHddSync.pending(this)) {
-          // a hakuX run's saves go back into the image before xemu opens it
-          HakuxHddSync.async({ HakuxHddSync.importAfterRun(this) }) {
-            runOnUiThread { EmulationProcessHandoff.launch(this, Intent(this, MainActivity::class.java)) }
-          }
-          return
-        }
-        EmulationProcessHandoff.launch(this, Intent(this, MainActivity::class.java))
         return
       }
 
@@ -167,6 +154,109 @@ class LauncherActivity : Activity() {
 
     startActivity(Intent(this, next))
     finish()
+  }
+
+  /** Do the enabled title's check off the UI thread, before either core sees its saves. */
+  private fun prepareFrontendLaunch(target: FrontendLaunchHelper.LaunchTarget, launch: () -> Unit) {
+    frontendLaunchPending = true
+    frontendLaunchCancelled = false
+    if (!CloudSaves.syncBeforeFrontendLaunch(this) || !CloudSaves.isConnected(this) ||
+      CloudSaves.enabledTitles(this).isEmpty()) {
+      launch()
+      return
+    }
+
+    Toast.makeText(this, R.string.cloud_saves_checking, Toast.LENGTH_SHORT).show()
+    Thread({
+      var check = FrontendSaveSync.check(
+        resolveTitle = {
+          val uri = target.dvdUri ?: target.dvdPath?.let { Uri.fromFile(File(it)) }
+          uri?.let { XbeMetadataReader.read(this, it, icon = false)?.titleId }
+        },
+        titleEnabled = { CloudSaves.isEnabled(this, it) },
+        sync = { CloudSaves.sync(this, it) },
+        cancelled = { frontendLaunchCancelled },
+      )
+      if (check == FrontendSaveSync.Check.Ready && !frontendLaunchCancelled) {
+        // Freeze background writes only once the check succeeded and a core will start.
+        // Passing no title avoids running the completed check a second time.
+        try {
+          CloudSaves.beforeLaunch(this, null)
+        } catch (error: Exception) {
+          check = FrontendSaveSync.Check.Failed(error)
+        }
+      }
+      runOnUiThread {
+        if (isFinishing || isDestroyed || frontendLaunchCancelled) return@runOnUiThread
+        if (check == FrontendSaveSync.Check.Ready) {
+          launch()
+        } else {
+          frontendLaunchPending = false
+          showFrontendSyncProblem(check) { prepareFrontendLaunch(target, launch) }
+        }
+      }
+    }, "x1box frontend cloud saves").start()
+  }
+
+  private fun showFrontendSyncProblem(check: FrontendSaveSync.Check, retry: () -> Unit) {
+    val message = when (check) {
+      FrontendSaveSync.Check.UnknownTitle -> getString(R.string.cloud_saves_frontend_unknown)
+      is FrontendSaveSync.Check.Failed -> getString(R.string.cloud_saves_sync_failed,
+        check.error.message ?: check.error.javaClass.simpleName)
+      is FrontendSaveSync.Check.Blocked -> getString(when (check.outcome) {
+        CloudSaves.Outcome.CONFLICT -> R.string.cloud_saves_frontend_conflict
+        CloudSaves.Outcome.BUSY -> R.string.cloud_saves_frontend_busy
+        else -> R.string.cloud_saves_frontend_disconnected
+      })
+      FrontendSaveSync.Check.Ready, FrontendSaveSync.Check.Cancelled -> return
+    }
+    MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_Xemu_RoundedDialog)
+      .setTitle(R.string.cloud_saves_frontend_not_ready)
+      .setMessage(message)
+      .setPositiveButton(R.string.cloud_saves_frontend_retry) { _, _ -> retry() }
+      .setNeutralButton(R.string.cloud_saves_button) { _, _ ->
+        startActivity(Intent(this, SaveManagerActivity::class.java))
+        finish()
+      }
+      .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
+      .setOnCancelListener { finish() }
+      .show()
+  }
+
+  private fun launchFrontendGame(target: FrontendLaunchHelper.LaunchTarget, hakuxDisc: String?) {
+    if (isFinishing || isDestroyed || frontendLaunchCancelled) return
+    if (hakuxDisc != null) {
+      DebugLog.i(TAG) { "Frontend launch resolved via ${target.source} (hakuX)" }
+      HakuxHddSync.async({ HakuxHddSync.exportBeforeRun(this) }) { ok ->
+        runOnUiThread {
+          if (isFinishing || isDestroyed || frontendLaunchCancelled) return@runOnUiThread
+          if (!ok) Toast.makeText(this, R.string.hakux_sync_failed, Toast.LENGTH_LONG).show()
+          frontendLaunchPending = false
+          HakuxLaunch.launch(this, hakuxDisc)
+        }
+      }
+    } else {
+      DebugLog.i(TAG) { "Frontend launch resolved via ${target.source}" }
+      fun startXemu() {
+        if (isFinishing || isDestroyed || frontendLaunchCancelled) return
+        frontendLaunchPending = false
+        EmulationProcessHandoff.launch(this, Intent(this, MainActivity::class.java))
+      }
+      if (HakuxHddSync.pending(this)) {
+        HakuxHddSync.async({ HakuxHddSync.importAfterRun(this) }) { runOnUiThread { startXemu() } }
+      } else {
+        startXemu()
+      }
+    }
+  }
+
+  override fun onStop() {
+    super.onStop()
+    if (frontendLaunchPending) {
+      frontendLaunchCancelled = true
+      // A download may finish safely, but returning Home must not start a game later.
+      if (!isChangingConfigurations) finish()
+    }
   }
 
   private fun hasPersistedReadPermission(uri: Uri): Boolean {
