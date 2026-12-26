@@ -66,6 +66,21 @@ xemu.rustupHome=/absolute/path/to/rustup-home
 xemu.hostRustLinker=/absolute/path/to/a/host-linker
 ```
 
+## Saves when launching from a frontend
+
+With cloud saves connected, **Manage Saves → Cloud Saves → Sync saves before
+frontend launches** checks the selected game's enabled cloud saves before an
+external frontend starts either core. This option is off by default; the normal
+library's launch check is unchanged. The check runs off the UI thread and does
+not scan every enabled game. Conflicts, unavailable storage and other failed
+checks pause the launch with Retry, Cloud Saves and Cancel actions. Returning
+Home during a check cancels the pending game launch.
+
+For a folder supplied by Syncthing or another file-sync app, this checks the
+versions already available in that folder; the file-sync app still owns their
+transport. Saving and exiting normally back to X1 BOX's library schedules the
+existing native background upload.
+
 ## SDL2
 SDL2 is fetched via CMake (default `release-2.32.10`). To use a local checkout:
 

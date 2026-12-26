@@ -307,6 +307,16 @@ object CloudSaves {
   /** Whether launches go through [beforeLaunch] (off the main thread: it can wait). */
   fun needsLaunchCheck(context: Context) = isConnected(context)
 
+  /** Optional for external frontends; the library keeps its existing launch check. */
+  fun syncBeforeFrontendLaunch(context: Context): Boolean =
+    context.getSharedPreferences("x1box_prefs", Context.MODE_PRIVATE)
+      .getBoolean("cloud_sync_before_frontend_launch", false)
+
+  fun setSyncBeforeFrontendLaunch(context: Context, enabled: Boolean) {
+    context.getSharedPreferences("x1box_prefs", Context.MODE_PRIVATE).edit()
+      .putBoolean("cloud_sync_before_frontend_launch", enabled).apply()
+  }
+
   // the last outcome per game, for the save manager's rows
   fun lastStatus(context: Context, titleId: String): Outcome? =
     prefs(context).getString("status_${titleId.lowercase(Locale.ROOT)}", null)

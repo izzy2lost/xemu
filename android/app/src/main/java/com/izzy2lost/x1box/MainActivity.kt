@@ -43,6 +43,7 @@ import com.google.android.material.button.MaterialButton
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.libsdl.app.SDLActivity
+import org.libsdl.app.SDLControllerManager
 import org.libsdl.app.SDLSurface
 import java.io.File
 import kotlin.math.max
@@ -555,7 +556,7 @@ class MainActivity : SDLActivity(), InputManager.InputDeviceListener {
     try {
       // Register the virtual on-screen controller as a joystick device
       // Device ID: -2, Name: "On-Screen Controller"
-      org.libsdl.app.SDLControllerManager.nativeAddJoystick(
+      SDLControllerManager.nativeAddJoystick(
         -2, // device_id
         "On-Screen Controller", // name
         "Virtual touchscreen controller", // desc

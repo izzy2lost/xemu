@@ -636,6 +636,14 @@
   <string name="cloud_saves_game_toggle">Sync this game\'s saves to the cloud</string>
   <string name="cloud_saves_game_status">Cloud: %1$s</string>
   <string name="cloud_saves_checking">Checking cloud saves…</string>
+  <string name="cloud_saves_frontend_sync">Sync saves before frontend launches</string>
+  <string name="cloud_saves_frontend_sync_help">Check this game\'s enabled cloud saves before a frontend starts it. A failed check or conflicting saves pauses the launch.</string>
+  <string name="cloud_saves_frontend_not_ready">Cloud saves are not ready</string>
+  <string name="cloud_saves_frontend_unknown">Couldn\'t identify this game\'s save folder. Check its cloud settings before launching it.</string>
+  <string name="cloud_saves_frontend_conflict">This game has conflicting saves. Choose which saves to keep in the save manager, then launch it again.</string>
+  <string name="cloud_saves_frontend_busy">A game or save operation is still running. Close the game or wait for the operation, then retry.</string>
+  <string name="cloud_saves_frontend_disconnected">Cloud storage is no longer connected. Reconnect it in the save manager, then retry.</string>
+  <string name="cloud_saves_frontend_retry">Retry</string>
   <string name="cloud_saves_outcome_up_to_date">up to date</string>
   <string name="cloud_saves_outcome_uploaded">uploaded</string>
   <string name="cloud_saves_outcome_downloaded">downloaded</string>
